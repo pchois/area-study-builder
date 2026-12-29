@@ -17,8 +17,63 @@ const proxy = {
   },
 };
 
+// Content-Security-Policy for the built site only (Vite dev injects inline
+// scripts, so applying this in dev would break HMR). It limits where scripts,
+// styles, map tiles and study data may be loaded from / sent to: an injected
+// script could no longer read localStorage and post it to an arbitrary host.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://geocoding.geo.census.gov",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org",
+  "font-src 'self' data:",
+  [
+    "connect-src 'self'",
+    'https://geocoding.geo.census.gov',
+    'https://tile.openstreetmap.org',
+    'https://nominatim.openstreetmap.org',
+    'https://photon.komoot.io',
+    'https://tigerweb.geo.census.gov',
+    'https://api.censusreporter.org',
+    'https://query.wikidata.org',
+    'https://overpass.openstreetmap.fr',
+    'https://overpass.private.coffee',
+    'https://overpass.kumi.systems',
+    'https://*.arcgis.com',
+    'https://www.fema.gov',
+    'https://earthquake.usgs.gov',
+    'https://epqs.nationalmap.gov',
+    'https://api.weather.gov',
+    'https://power.larc.nasa.gov',
+    'https://air-quality-api.open-meteo.com',
+    'https://archive-api.open-meteo.com',
+    'https://geospatial.sec.usace.army.mil',
+    'https://hearham.com',
+    'https://imagery.pasda.psu.edu',
+  ].join(' '),
+  "worker-src 'self' blob:",
+  "child-src 'self' blob:",
+  "frame-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'none'",
+].join('; ');
+
+function cspPlugin() {
+  return {
+    name: 'inject-csp-meta',
+    apply: 'build' as const,
+    transformIndexHtml(html: string) {
+      return html.replace(
+        '<meta charset="UTF-8" />',
+        `<meta charset="UTF-8" />\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`,
+      );
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), cspPlugin()],
   base: './',
   server: {
     port: 5173,
@@ -30,7 +85,8 @@ export default defineConfig({
     proxy,
   },
   build: {
-    target: 'es2019',
+    // MapLibre GL JS 5.x uses BigInt literals, which require ES2020 output.
+    target: 'es2020',
     chunkSizeWarningLimit: 2500,
   },
 });

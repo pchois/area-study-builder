@@ -104,6 +104,22 @@ export function escapeHtml(value: unknown): string {
     .replace(/'/g, '&#39;');
 }
 
+/**
+ * Escape one CSV cell.
+ * Quoting alone does not stop spreadsheet formula execution, so text cells whose
+ * first non-space character is = + - @ (or that start with a tab/CR) are prefixed
+ * with an apostrophe. Plain numbers (including negative coordinates) pass through
+ * untouched so they stay numeric in the spreadsheet.
+ */
+export function csvCell(value: unknown): string {
+  if (value === null || value === undefined) return '';
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  let s = String(value);
+  if (/^-?\d+(\.\d+)?$/.test(s)) return s;
+  if (/^[\t\r\n ]*[=+\-@]/.test(s) || /^[\t\r]/.test(s)) s = `'${s}`;
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
 /** Escape for inclusion in XML text nodes / attributes. */
 export function escapeXml(value: unknown): string {
   return String(value ?? '')

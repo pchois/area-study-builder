@@ -1,7 +1,7 @@
 import JSZip from 'jszip';
 import type { Layer, Study } from '../types';
 import { COMPONENT_LIST, hexToKml } from './components';
-import { cdata, dateStamp, escapeXml, round, slugify } from './util';
+import { cdata, csvCell, dateStamp, escapeXml, round, slugify } from './util';
 import { riskBand, riskScore } from './scoring';
 
 /**
@@ -328,12 +328,8 @@ export function buildMatrixCsv(study: Study): string {
     'Confidence',
     'Notes',
   ];
-  const esc = (v: unknown): string => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const lines: string[] = [];
-  lines.push(cols.map(esc).join(','));
+  lines.push(cols.map(csvCell).join(','));
   for (const r of study.matrix) {
     const score = riskScore(r);
     lines.push(
@@ -355,7 +351,7 @@ export function buildMatrixCsv(study: Study): string {
         r.confidence,
         r.notes,
       ]
-        .map(esc)
+        .map(csvCell)
         .join(','),
     );
   }

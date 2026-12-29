@@ -199,6 +199,12 @@ area-study-builder/
 
 ---
 
+## Privacy & security
+
+- **Saved studies stay in this browser.** The library lives in `localStorage` under `area-study-builder.library.v1` as plain text (name, address, coordinates, threat matrix, notes). It is never uploaded to GitHub or an app server, but any script running on the same origin — including any other project hosted under `<user>.github.io` — any extension with site access, or anyone using this browser profile can read it. Delete studies in the sidebar or clear site data to remove it.
+- **Location lookups go to public data services.** Each run sends the address to `geocoding.geo.census.gov` and `nominatim.openstreetmap.org` (with Photon as a fallback) and coordinates to the public datasets listed above. There are no analytics or ad trackers. Use a VPN or a coarser location if you do not want a precise location tied to your IP.
+- **Build hardening.** The static build injects a Content-Security-Policy (self + the public data hosts; no frames or objects) and a `no-referrer` policy via the `inject-csp-meta` plugin in `vite.config.ts`. CSV exports defuse spreadsheet formula prefixes, and `.gitignore` excludes generated study exports from the project root so an address is not accidentally committed.
+
 ## Suggested next steps
 
 - Crime statistics for the last unscored row: **FBI Crime Data Explorer** (needs a free api.data.gov key) or a local police open-data portal; a freedom/zoning index would require curated per-state legal data.

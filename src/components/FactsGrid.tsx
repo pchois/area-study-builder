@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import type { Study } from '../types';
-import { downloadBlob, fmtMi, fmtNum, slugify } from '../lib/util';
+import { csvCell, downloadBlob, fmtMi, fmtNum, slugify } from '../lib/util';
 
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -31,10 +31,6 @@ function Unavailable({ what }: { what: string }) {
 
 /** CSV export of the amateur-repeater list (nearest first). */
 function repeaterCsv(repeaters: any[]): string {
-  const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const header = ['Callsign', 'Frequency (MHz)', 'Offset (MHz)', 'Band', 'Mode', 'Tone', 'Use', 'Distance (mi)', 'Bearing', 'City', 'Latitude', 'Longitude'];
   const rows = repeaters.map((r) =>
     [
@@ -51,7 +47,7 @@ function repeaterCsv(repeaters: any[]): string {
       r.lat ?? '',
       r.lon ?? '',
     ]
-      .map(esc)
+      .map(csvCell)
       .join(','),
   );
   return [header.join(','), ...rows].join('\n');
@@ -79,10 +75,6 @@ function fmtOffset(khz: unknown): string {
 
 /** CSV export of the GMRS repeater snapshot (nearest first). */
 function gmrsCsv(repeaters: any[]): string {
-  const esc = (v: unknown) => {
-    const s = v === null || v === undefined ? '' : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
   const header = ['Name', 'Town', 'State', 'Type', 'Status', 'ORI', 'Travel tone', 'Distance (mi)', 'Bearing', 'Coverage radius (mi)', 'HAAT (ft)', 'Latitude', 'Longitude', 'Last modified', 'myGMRS ID'];
   const rows = repeaters.map((r) =>
     [
@@ -102,7 +94,7 @@ function gmrsCsv(repeaters: any[]): string {
       r.modified ?? '',
       r.id ?? '',
     ]
-      .map(esc)
+      .map(csvCell)
       .join(','),
   );
   return [header.join(','), ...rows].join('\n');

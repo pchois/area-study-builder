@@ -5,3 +5,12 @@ dist-ssr
 .DS_Store
 npm-debug.log*
 .vite
+
+# Personal study exports — they contain addresses, coordinates and notes.
+# Root-anchored so the tracked reference files under samples/ are unaffected.
+/*-area-study.kmz
+/*-area-study.pdf
+/*-area-study.json
+/*-threat-matrix.csv
+/*-repeaters.csv
+/*-gmrs-repeaters.csv

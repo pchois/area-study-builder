@@ -17,6 +17,28 @@ function mean(arr: (number | null)[]): number | null {
   return v.reduce((a, b) => a + b, 0) / v.length;
 }
 
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function median(values: number[]): number | null {
+  if (!values.length) return null;
+  const s = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(s.length / 2);
+  return s.length % 2 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
+}
+
+/** Day-of-year (1-based, non-leap) → short date label like "Apr 6". */
+function doyLabel(doy: number): string {
+  const d = new Date(Date.UTC(2001, 0, 1 + Math.round(doy)));
+  return `${MONTH_SHORT[d.getUTCMonth()]} ${d.getUTCDate()}`;
+}
+
+function dayOfYear(dateStr: string): number {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  const start = Date.UTC(y, 0, 1);
+  const cur = Date.UTC(y, m - 1, d);
+  return Math.round((cur - start) / 86400000) + 1;
+}
+
 export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
   const { location, isUS } = ctx;
   const urls = [NWS_POINTS, NWS_ALERTS, ARCHIVE_URL];
@@ -115,7 +137,7 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
       longitude: String(location.lon),
       start_date: `${startYear}-01-01`,
       end_date: `${endYear}-12-31`,
-      daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum,wind_gusts_10m_max',
+      daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum,wind_gusts_10m_max,snowfall_sum',
       timezone: 'auto',
       temperature_unit: 'fahrenheit',
       precipitation_unit: 'inch',
@@ -123,10 +145,12 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
     });
     const d = await fetchJson<any>(`${ARCHIVE_URL}?${qs}`, { timeoutMs: 45000 });
     const daily = d?.daily || {};
+    const dates: string[] = daily.time || [];
     const tmax: (number | null)[] = daily.temperature_2m_max || [];
     const tmin: (number | null)[] = daily.temperature_2m_min || [];
     const precip: (number | null)[] = daily.precipitation_sum || [];
     const gust: (number | null)[] = daily.wind_gusts_10m_max || [];
+    const snow: (number | null)[] = daily.snowfall_sum || [];
     const years = Math.max(1, endYear - startYear + 1);
 
     const avgHigh = mean(tmax);
@@ -141,6 +165,66 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
     const hardFreezeDays = tmin.filter((x) => typeof x === 'number' && x <= 10).length / years;
     const heavyPrecipDays = precipVals.filter((x) => x >= 1).length / years;
     const lowPrecipDays = precipVals.filter((x) => x >= 0.01).length / years;
+
+    // Monthly normals (average daily high/low by calendar month across the period).
+    const monthHighs: number[][] = Array.from({ length: 12 }, () => []);
+    const monthLows: number[][] = Array.from({ length: 12 }, () => []);
+    for (let i = 0; i < dates.length; i++) {
+      const m = Number(String(dates[i]).slice(5, 7));
+      if (!(m >= 1 && m <= 12)) continue;
+      if (typeof tmax[i] === 'number' && Number.isFinite(tmax[i] as number)) monthHighs[m - 1].push(tmax[i] as number);
+      if (typeof tmin[i] === 'number' && Number.isFinite(tmin[i] as number)) monthLows[m - 1].push(tmin[i] as number);
+    }
+    const monthlyNormals = MONTH_SHORT.map((label, i) => ({
+      month: label,
+      avgHighF: monthHighs[i].length ? round(mean(monthHighs[i]) as number, 1) : null,
+      avgLowF: monthLows[i].length ? round(mean(monthLows[i]) as number, 1) : null,
+    }));
+
+    // All-time records within the period.
+    const tmaxVals = tmax.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    const tminVals = tmin.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    const recordHighF = tmaxVals.length ? round(Math.max(...tmaxVals), 1) : null;
+    const recordLowF = tminVals.length ? round(Math.min(...tminVals), 1) : null;
+
+    // Annual snowfall (inches; Open-Meteo returns snowfall in the precipitation unit).
+    const snowVals = snow.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    const snowfallAnnualIn = snowVals.length ? round(snowVals.reduce((a, b) => a + b, 0) / years, 1) : null;
+
+    // Growing season: median last spring frost (tmin ≤ 32°F before Jul 1) and
+    // first fall frost (after Jul 1) across the years in the archive.
+    const byYear = new Map<string, { doy: number; t: number }[]>();
+    for (let i = 0; i < dates.length; i++) {
+      const v = tmin[i];
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const y = String(dates[i]).slice(0, 4);
+      const arr = byYear.get(y) || [];
+      arr.push({ doy: dayOfYear(dates[i]), t: v });
+      byYear.set(y, arr);
+    }
+    const lastSpringDoys: number[] = [];
+    const firstFallDoys: number[] = [];
+    const growingDayCounts: number[] = [];
+    byYear.forEach((arr) => {
+      const spring = arr.filter((x) => x.doy <= 181 && x.t <= 32).sort((a, b) => a.doy - b.doy);
+      const fall = arr.filter((x) => x.doy > 181 && x.t <= 32).sort((a, b) => a.doy - b.doy);
+      const lastSpring = spring.length ? spring[spring.length - 1].doy : null;
+      const firstFall = fall.length ? fall[0].doy : null;
+      if (lastSpring !== null) lastSpringDoys.push(lastSpring);
+      if (firstFall !== null) firstFallDoys.push(firstFall);
+      if (lastSpring !== null && firstFall !== null && firstFall > lastSpring) growingDayCounts.push(firstFall - lastSpring);
+    });
+    const lastSpringMedian = median(lastSpringDoys);
+    const firstFallMedian = median(firstFallDoys);
+    const growingDaysMedian = median(growingDayCounts);
+    const frost = {
+      lastSpring: lastSpringMedian !== null ? { doy: Math.round(lastSpringMedian), label: doyLabel(lastSpringMedian) } : null,
+      firstFall: firstFallMedian !== null ? { doy: Math.round(firstFallMedian), label: doyLabel(firstFallMedian) } : null,
+      growingDays: growingDaysMedian !== null ? Math.round(growingDaysMedian) : null,
+      yearsUsed: growingDayCounts.length,
+      method:
+        'Median last spring frost (≤32°F before Jul 1) and first fall frost (≤32°F after Jul 1) across the archive years; growing days is the median interval between them. Station-free gridded reanalysis, not a local station record.',
+    };
 
     if (tmax.length && tmin.length) {
       climateOk = true;
@@ -158,6 +242,11 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
         precipDaysPerYear: round(lowPrecipDays, 0),
         meanAnnualMaxGustMph: gustVals.length ? round(gustVals.reduce((a, b) => a + b, 0) / gustVals.length, 1) : null,
         maxGustMph: gustVals.length ? round(Math.max(...gustVals), 1) : null,
+        snowfallAnnualIn,
+        recordHighF,
+        recordLowF,
+        monthlyNormals,
+        frost,
         source: 'Open-Meteo ERA5 archive (daily reanalysis)',
       };
     }

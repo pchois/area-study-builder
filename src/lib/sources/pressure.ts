@@ -15,6 +15,8 @@ const WD_SPARQL_URL = 'https://query.wikidata.org/sparql';
 const MIN_POP = 5000;
 const GRAVITY_K = 8000;
 const AVG_EVAC_SPEED_MPH = 30;
+/** Transparent scenario assumption: share of a source metro's population that takes to the roads. */
+const EVAC_SHARE = 0.2;
 
 const SECTORS = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'] as const;
 
@@ -200,6 +202,27 @@ LIMIT 600`;
   const popWithin25 = centers.filter((c) => c.distanceMi <= 25).reduce((s, c) => s + c.pop, 0);
   const popWithin50 = centers.filter((c) => c.distanceMi <= 50).reduce((s, c) => s + c.pop, 0);
   const popWithin100 = centers.filter((c) => c.distanceMi <= 100).reduce((s, c) => s + c.pop, 0);
+  // "One tank / two-hour drive" reach: centres within 60 straight-line miles (30 mph × 2 h).
+  const popWithin2HourDrive = centers
+    .filter((c) => c.etaHours <= 2)
+    .reduce((s, c) => s + c.pop, 0);
+
+  // Modelled exodus corridors: the top pressure sources, the direction flow would
+  // arrive from, a scenario flow volume (population × EVAC_SHARE) and a tier.
+  const corridors = centers.slice(0, 8).map((c) => {
+    const estFlow = Math.round(c.pop * EVAC_SHARE);
+    return {
+      source: c.name,
+      clusterPopulation: c.pop,
+      distanceMi: c.distanceMi,
+      bearingFromSite: c.sector,
+      heading: sectorFor((c.bearing + 180) % 360),
+      estFlow,
+      tier: estFlow >= 120000 ? 'HIGH' : estFlow >= 40000 ? 'MODERATE' : 'LOW',
+      pressureSharePct: c.sharePct,
+      etaHours: c.etaHours,
+    };
+  });
 
   const pressureFacts = {
     available: true,
@@ -209,6 +232,9 @@ LIMIT 600`;
     populationWithin25Mi: popWithin25,
     populationWithin50Mi: popWithin50,
     populationWithin100Mi: popWithin100,
+    populationWithin2HourDrive: popWithin2HourDrive,
+    populationWithinRadiusMi: centers.reduce((s, c) => s + c.pop, 0),
+    corridors,
     pressureIndex,
     band,
     nearestCenter: nearest
@@ -229,7 +255,7 @@ LIMIT 600`;
       pressureSharePct: c.sharePct,
     })),
     method:
-      'Gravity model: weight = population / max(distance, 5 mi)^1.5. Index = 100 × W / (W + 8,000). Arrival time assumes 30 mph average evacuation speed. Heuristic only — not a forecast of actual movement.',
+      'Gravity model: weight = population / max(distance, 5 mi)^1.5. Index = 100 × W / (W + 8,000). Arrival time assumes 30 mph average evacuation speed; "within 2-hour drive" = centres within 60 straight-line miles. Corridor flow is a scenario estimate (population × 20% assumed to evacuate), not a forecast of actual movement.',
     source: 'Wikidata Query Service (populated places, population ≥ 5,000)',
   };
 

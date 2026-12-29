@@ -25,6 +25,17 @@ function cToF(c: number): number {
   return c * 9 / 5 + 32;
 }
 
+/** Approximate daylight hours for a latitude (°) and day-of-year. */
+function dayLengthHours(latDeg: number, doy: number): number {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const decl = rad(23.44) * Math.sin(rad((360 / 365) * (284 + doy)));
+  const lat = rad(latDeg);
+  let cosH = -Math.tan(lat) * Math.tan(decl);
+  cosH = Math.max(-1, Math.min(1, cosH));
+  const hourAngle = Math.acos(cosH); // radians
+  return (24 / Math.PI) * hourAngle;
+}
+
 function pick(obj: Record<string, any>, keys: string[]): number | null {
   if (!obj) return null;
   for (const k of keys) {
@@ -88,8 +99,22 @@ export async function runSolar(ctx: StudyContext): Promise<SourceResult> {
     // Peak sun hours = annual average irradiance in kWh/m²/day.
     const peakSunHours = annualIrradiance !== null ? round(annualIrradiance, 1) : null;
 
-    // Optimal tilt ≈ latitude angle.
+    // Optimal tilt ≈ latitude angle. Winter tilt adds 15° (common rule of thumb).
     const optimalTiltDeg = round(Math.abs(location.lat), 0);
+    const winterTiltDeg = round(Math.min(90, Math.abs(location.lat) + 15), 0);
+
+    // Seasonal daylight (calculated from latitude) and December panel yield.
+    const daylight = [
+      { label: 'Winter solstice (~Dec 21)', doy: 355 },
+      { label: 'Spring equinox (~Mar 20)', doy: 79 },
+      { label: 'Summer solstice (~Jun 21)', doy: 172 },
+      { label: 'Fall equinox (~Sep 22)', doy: 265 },
+    ].map((x) => {
+      const h = dayLengthHours(location.lat, x.doy);
+      return { label: x.label, hours: round(h, 1), text: `${Math.floor(h)}h ${Math.round((h % 1) * 60)}m` };
+    });
+    const decemberPeakSunHours = monthly[11]?.allsky ?? null;
+    const panel400DecWh = decemberPeakSunHours !== null ? Math.round(400 * decemberPeakSunHours * 0.8) : null;
 
     // Hardiness zone from the coldest monthly minimum temperature (°C).
     const monthlyMinC: number[] = [];
@@ -108,6 +133,10 @@ export async function runSolar(ctx: StudyContext): Promise<SourceResult> {
         annualClearSky,
         peakSunHours,
         optimalTiltDeg,
+        winterTiltDeg,
+        decemberPeakSunHours,
+        panel400DecWh,
+        daylight,
         monthly,
         annualMinTempF: annualMinF,
         hardinessZone: zone,

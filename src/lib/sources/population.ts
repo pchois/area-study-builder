@@ -14,7 +14,38 @@ import { fetchJson, round, sqMiles } from '../util';
 const TIGER_URL =
   'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Tracts_Blocks/MapServer/0/query';
 const CR_URL = 'https://api.censusreporter.org/1.0/data/show/latest';
-const ACS_TABLES = 'B01003,B19013,B01002,B25003,B08301,B01001,B11001,B15003,B23025,B25077,B25064';
+const ACS_TABLES =
+  'B01003,B19013,B01002,B25003,B08301,B01001,B11001,B11003,B15003,B23025,B28002,B25077,B25064';
+
+/** Age brackets built from B01001 (male 003–025, female 027–049). */
+const AGE_BUCKETS: { label: string; vars: number[] }[] = [
+  { label: '0–4', vars: [3, 27] },
+  { label: '5–14', vars: [4, 5, 28, 29] },
+  { label: '15–24', vars: [6, 7, 8, 9, 10, 30, 31, 32, 33, 34] },
+  { label: '25–34', vars: [11, 12, 35, 36] },
+  { label: '35–44', vars: [13, 14, 37, 38] },
+  { label: '45–54', vars: [15, 16, 39, 40] },
+  { label: '55–64', vars: [17, 18, 19, 41, 42, 43] },
+  { label: '65–74', vars: [20, 21, 22, 44, 45, 46] },
+  { label: '75+', vars: [23, 24, 25, 47, 48, 49] },
+];
+
+/** C24030 industry columns (male + female pairs). */
+const INDUSTRY_PAIRS: { label: string; male: string; female: string }[] = [
+  { label: 'Agriculture, forestry, fishing & mining', male: 'C24030003', female: 'C24030030' },
+  { label: 'Construction', male: 'C24030006', female: 'C24030033' },
+  { label: 'Manufacturing', male: 'C24030007', female: 'C24030034' },
+  { label: 'Wholesale trade', male: 'C24030008', female: 'C24030035' },
+  { label: 'Retail trade', male: 'C24030009', female: 'C24030036' },
+  { label: 'Transportation, warehousing & utilities', male: 'C24030010', female: 'C24030037' },
+  { label: 'Information', male: 'C24030013', female: 'C24030040' },
+  { label: 'Finance, insurance & real estate', male: 'C24030014', female: 'C24030041' },
+  { label: 'Professional, scientific & management', male: 'C24030017', female: 'C24030044' },
+  { label: 'Educational services & health care', male: 'C24030021', female: 'C24030048' },
+  { label: 'Arts, entertainment, food services', male: 'C24030024', female: 'C24030051' },
+  { label: 'Other services', male: 'C24030027', female: 'C24030054' },
+  { label: 'Public administration', male: 'C24030028', female: 'C24030055' },
+];
 
 function ringsToGeometry(rings: number[][][]): any {
   if (!Array.isArray(rings) || !rings.length) return null;
@@ -52,6 +83,13 @@ interface TractInfo {
   unemployed: number;
   homeValue: number | null;
   grossRent: number | null;
+  // Extra community detail
+  ageBuckets: number[];
+  couplesWithKids: number;
+  couplesNoKids: number;
+  singleParents: number;
+  internetSub: number;
+  broadband: number;
 }
 
 function ageVar(i: number): string {
@@ -160,6 +198,7 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
     const age65plus = [20, 21, 22, 23, 24, 25, 44, 45, 46, 47, 48, 49].reduce((s, i) => s + estN('B01001', ageVar(i)), 0);
     const hsPlus = [17, 18, 19, 20, 21, 22, 23, 24, 25].reduce((s, i) => s + estN('B15003', `B15003${String(i).padStart(3, '0')}`), 0);
     const bachelorPlus = [22, 23, 24, 25].reduce((s, i) => s + estN('B15003', `B15003${String(i).padStart(3, '0')}`), 0);
+    const ageBuckets = AGE_BUCKETS.map((b) => b.vars.reduce((s, i) => s + estN('B01001', ageVar(i)), 0));
     tracts.push({
       geoid,
       name: String(a.NAME || 'Census tract'),
@@ -189,6 +228,12 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
       unemployed: estN('B23025', 'B23025005'),
       homeValue: est('B25077', 'B25077001'),
       grossRent: est('B25064', 'B25064001'),
+      ageBuckets,
+      couplesWithKids: estN('B11003', 'B11003003'),
+      couplesNoKids: estN('B11003', 'B11003007'),
+      singleParents: estN('B11003', 'B11003010') + estN('B11003', 'B11003016'),
+      internetSub: estN('B28002', 'B28002002'),
+      broadband: estN('B28002', 'B28002004'),
     });
   }
 
@@ -232,6 +277,13 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
     let homeValueHh = 0;
     let grossRentW = 0;
     let grossRentHh = 0;
+    // Extra community counters
+    const ageBucketTotals = AGE_BUCKETS.map(() => 0);
+    let couplesWithKids = 0;
+    let couplesNoKids = 0;
+    let singleParents = 0;
+    let internetSub = 0;
+    let broadband = 0;
     for (const t of tracts) {
       if (!turf.booleanPointInPolygon(turf.point(t.centroid), circle)) continue;
       tractCount++;
@@ -269,9 +321,28 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
         grossRentW += t.grossRent * t.households;
         grossRentHh += t.households;
       }
+      for (let i = 0; i < ageBucketTotals.length; i++) ageBucketTotals[i] += t.ageBuckets[i] || 0;
+      couplesWithKids += t.couplesWithKids;
+      couplesNoKids += t.couplesNoKids;
+      singleParents += t.singleParents;
+      internetSub += t.internetSub;
+      broadband += t.broadband;
     }
     const ringArea = sqMiles(turf.area(circle));
     const pct = (n: number, d: number): number | null => (d > 0 ? round((n / d) * 100, 1) : null);
+    const otherHouseholds = households - (couplesWithKids + couplesNoKids + singleParents + livingAlone);
+    const ageBrackets = AGE_BUCKETS.map((b, i) => ({
+      label: b.label,
+      count: ageBucketTotals[i],
+      pct: pct(ageBucketTotals[i], pop),
+    }));
+    const householdMix = {
+      couplesWithKidsPct: pct(couplesWithKids, households),
+      couplesNoKidsPct: pct(couplesNoKids, households),
+      singleParentsPct: pct(singleParents, households),
+      livingAlonePct: pct(livingAlone, households),
+      otherPct: pct(Math.max(0, otherHouseholds), households),
+    };
     return {
       radiusMi,
       pop,
@@ -283,6 +354,10 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
       tractsCounted: tractCount,
       // Community & housing detail
       households,
+      ageBrackets,
+      householdMix,
+      internetSubPct: pct(internetSub, households),
+      broadbandPct: pct(broadband, households),
       pctUnder18: pct(under18, pop),
       pct65Plus: pct(age65plus, pop),
       familyHouseholdPct: pct(familyHouseholds, households),
@@ -306,6 +381,10 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
     ? {
         radiusMi: outerRing.radiusMi,
         households: outerRing.households,
+        ageBrackets: outerRing.ageBrackets,
+        householdMix: outerRing.householdMix,
+        broadbandPct: outerRing.broadbandPct,
+        internetSubPct: outerRing.internetSubPct,
         pctUnder18: outerRing.pctUnder18,
         pct65Plus: outerRing.pct65Plus,
         familyHouseholdPct: outerRing.familyHouseholdPct,
@@ -319,10 +398,39 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
         medianGrossRent: outerRing.medianGrossRent,
       }
     : null;
+
+  // County-level employment mix (ACS C24030) for the county containing the site.
+  let countyProfile: any = null;
+  const primaryCounty = location.countyFips ? location.countyFips.padStart(5, '0') : countyIds[0];
+  if (primaryCounty) {
+    try {
+      const params = new URLSearchParams({ table_ids: 'C24030', geo_ids: `05000US${primaryCounty}` });
+      const data = await fetchJson<any>(`${CR_URL}?${params}`, { timeoutMs: 45000 });
+      const est = data?.data?.[`05000US${primaryCounty}`]?.C24030?.estimate;
+      if (est) {
+        const total = Number(est.C24030001) || 0;
+        const industries = INDUSTRY_PAIRS.map((p) => {
+          const count = (Number(est[p.male]) || 0) + (Number(est[p.female]) || 0);
+          return { label: p.label, count, pct: total > 0 ? round((count / total) * 100, 1) : null };
+        }).sort((a, b) => b.count - a.count);
+        countyProfile = {
+          countyFips: primaryCounty,
+          name: data?.geography?.[`05000US${primaryCounty}`]?.name || null,
+          totalWorkers: total,
+          industries,
+          source: 'Census ACS 5-year C24030 (county-level, industry by sex)',
+        };
+      }
+    } catch (err: any) {
+      gaps.push(`County industry mix (C24030) lookup failed (${err?.message || err}).`);
+    }
+  }
+
   const facts = {
     population: {
       acsRelease: release,
       counties: countyIds,
+      countyProfile,
       tractsIntersecting: tracts.length,
       tractsInOuterRing: inOuter.length,
       totalPopOuterRing: totalPopOuter,

@@ -42,6 +42,8 @@ const CATS: Record<string, CatDef> = {
   rail: { key: 'rail', label: 'Rail stations', component: 'infrastructure', icon: 'rail', cap: 150 },
   dam: { key: 'dam', label: 'Dams', component: 'hazards', icon: 'danger', cap: 150 },
   nuclear: { key: 'nuclear', label: 'Nuclear power plants (regional)', component: 'hazards', icon: 'danger', cap: 50 },
+  farm: { key: 'farm', label: 'Farms & food production', component: 'resources', icon: 'placemark_square', cap: 200 },
+  wastewater: { key: 'wastewater', label: 'Wastewater treatment plants', component: 'infrastructure', icon: 'placemark_circle', cap: 100 },
 };
 
 function classify(tags: Record<string, string>): string | null {
@@ -58,6 +60,8 @@ function classify(tags: Record<string, string>): string | null {
   if (tags.shop === 'convenience') return 'convenience';
   if (tags.shop === 'hardware' || tags.shop === 'doityourself') return 'hardware';
   if (tags.man_made === 'water_works') return 'water';
+  if (tags.man_made === 'wastewater_plant') return 'wastewater';
+  if (tags.landuse === 'farmyard' || tags.shop === 'farm') return 'farm';
   if (tags.power === 'substation') return 'substation';
   if (tags.power === 'plant') {
     if (tags['plant:source'] === 'nuclear') return 'nuclear';
@@ -93,6 +97,9 @@ function buildQuery(outerMi: number, nuclearMi: number): string {
   nwr["amenity"~"^(hospital|clinic|doctors|pharmacy|police|fire_station|ambulance_station|fuel|school|college)$"](around:${r},__LAT__,__LON__);
   nwr["shop"~"^(supermarket|convenience|hardware|doityourself|chemist)$"](around:${r},__LAT__,__LON__);
   nwr["man_made"="water_works"](around:${r},__LAT__,__LON__);
+  nwr["man_made"="wastewater_plant"](around:${r},__LAT__,__LON__);
+  nwr["landuse"="farmyard"](around:${r},__LAT__,__LON__);
+  nwr["shop"="farm"](around:${r},__LAT__,__LON__);
   nwr["power"~"^(substation|plant)$"](around:${r},__LAT__,__LON__);
   nwr["power"="plant"]["plant:source"="nuclear"](around:${rn},__LAT__,__LON__);
   nwr["man_made"="tower"]["tower:type"="communication"](around:${r},__LAT__,__LON__);
@@ -176,6 +183,7 @@ export async function runOverpass(ctx: StudyContext): Promise<SourceResult> {
   const layers: Layer[] = [];
   const counts: Record<string, number> = {};
   const nearestMi: Record<string, number> = {};
+  const nearestName: Record<string, string> = {};
 
   for (const cat of Object.keys(CATS)) {
     const def = CATS[cat];
@@ -184,6 +192,8 @@ export async function runOverpass(ctx: StudyContext): Promise<SourceResult> {
     if (!items.length) continue;
     items.sort((a, b) => a.dist - b.dist);
     nearestMi[cat] = round(items[0].dist, 2);
+    const nm = items[0].tags.name || items[0].tags.operator || items[0].tags.brand;
+    if (nm) nearestName[cat] = String(nm);
 
     const shownItems = items.slice(0, def.cap);
     const features: LayerFeature[] = shownItems.map((it) => ({
@@ -230,11 +240,32 @@ export async function runOverpass(ctx: StudyContext): Promise<SourceResult> {
     }
   }
 
+  // Airfield split: scheduled-service / regional aerodromes (IATA code or
+  // aerodrome:type international/regional) vs smaller strips.
+  const airportItems = (grouped.get('airport') || []).slice().sort((a, b) => a.dist - b.dist);
+  const isCommercial = (it: { tags: Record<string, string> }) =>
+    !!it.tags.iata || /international|regional/i.test(it.tags['aerodrome:type'] || '');
+  const commercial = airportItems.filter(isCommercial);
+  const smallStrips = airportItems.filter((it) => !isCommercial(it));
+  const pickAirport = (it: { tags: Record<string, string>; dist: number } | undefined) =>
+    it
+      ? { name: it.tags.name || 'Unnamed airfield', distanceMi: round(it.dist, 1) }
+      : null;
+  const airports = {
+    total: airportItems.length,
+    commercialCount: commercial.length,
+    smallCount: smallStrips.length,
+    nearestCommercial: pickAirport(commercial[0]),
+    nearestSmall: pickAirport(smallStrips[0]),
+  };
+
   // Helpful derived counts used by the threat matrix.
   const facts = {
     osm: {
       counts,
       nearestMi,
+      nearestName,
+      airports,
       bandCounts,
       total: elements.length,
       nuclearRadiusMi: Math.round(nuclearMi),

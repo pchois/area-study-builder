@@ -11,7 +11,7 @@ const HEARHAM_URL = 'https://hearham.com/api/repeaters/v1';
 const HIFLD_MIL_URL =
   'https://imagery.pasda.psu.edu/arcgis/rest/services/pasda/HIFLD_FEMA/MapServer/85/query';
 
-const MAX_REPEATER_FEATURES = 300;
+const MAX_REPEATER_FEATURES = 1000;
 const MAX_MIL_FEATURES = 50;
 
 function bandForFrequency(hz: number | null): string {
@@ -75,20 +75,45 @@ export async function runAssets(ctx: StudyContext): Promise<SourceResult> {
   // ── HAM repeaters ────────────────────────────────────────────────────────
   let repeaters: Repeater[] = [];
   let hamError: string | null = null;
+  let hamSource = 'Hearham (live)';
   try {
     // The public endpoint returns the full open repeater list (~25k entries);
     // filter to the study radius client-side. hearham.com does not send CORS
     // headers, so in dev the Vite server proxies /hearham → https://hearham.com;
-    // fall back to the direct URL when the proxy is not available.
+    // on static hosting (GitHub Pages) both fail and we fall back to a bundled
+    // compact snapshot of the same open list (public/data/repeaters.json).
     const qs = `?lat=${location.lat}&lon=${location.lon}&distance=${outerMi}`;
-    let raw: any;
+    let list: any[] | null = null;
     try {
-      raw = await fetchJson<any>(`/hearham/api/repeaters/v1${qs}`, { timeoutMs: 75000 });
+      const raw = await fetchJson<any>(`/hearham/api/repeaters/v1${qs}`, { timeoutMs: 75000 });
+      list = Array.isArray(raw) ? raw : Array.isArray(raw?.repeaters) ? raw.repeaters : [];
     } catch {
-      raw = await fetchJson<any>(`${HEARHAM_URL}${qs}`, { timeoutMs: 75000 });
+      try {
+        const raw = await fetchJson<any>(`${HEARHAM_URL}${qs}`, { timeoutMs: 75000 });
+        list = Array.isArray(raw) ? raw : Array.isArray(raw?.repeaters) ? raw.repeaters : [];
+      } catch {
+        list = null;
+      }
     }
-    const list: any[] = Array.isArray(raw) ? raw : Array.isArray(raw?.repeaters) ? raw.repeaters : [];
-    repeaters = list
+    if (!list) {
+      const snapUrl = new URL('data/repeaters.json', document.baseURI).toString();
+      const snap = await fetchJson<any>(snapUrl, { timeoutMs: 60000 });
+      const rows: any[][] = Array.isArray(snap?.repeaters) ? snap.repeaters : [];
+      list = rows.map((r) => ({
+        callsign: r[0],
+        latitude: r[1],
+        longitude: r[2],
+        city: r[3],
+        mode: r[4],
+        encode: r[5],
+        frequency: r[6] != null ? Number(r[6]) * 1e6 : null,
+        offset: r[7] != null ? Number(r[7]) * 1000 : null,
+        operational: r[8],
+        group: r[9],
+      }));
+      hamSource = `Hearham open-list snapshot (${snap?.generated || 'bundled'})`;
+    }
+    repeaters = (list || [])
       .map((r: any) => {
         const lat = Number(r.latitude);
         const lon = Number(r.longitude);
@@ -249,13 +274,14 @@ export async function runAssets(ctx: StudyContext): Promise<SourceResult> {
       available: true,
       ham: {
         available: !hamError,
+        source: hamSource,
         radiusMi: outerMi,
         totalCount: repeaters.length,
         nearestMi: nearestRepeater ? nearestRepeater.distanceMi : null,
         nearestCallsign: nearestRepeater ? nearestRepeater.callsign : null,
         nearestFrequencyMhz: nearestRepeater ? nearestRepeater.frequencyMhz : null,
         bands: hamBands,
-        repeaters: repeaters.slice(0, 20).map(({ lat, lon, ...rest }) => rest),
+        repeaters: repeaters.slice(0, 1000).map((r) => ({ ...r })),
         error: hamError,
       },
       military: {
@@ -272,7 +298,7 @@ export async function runAssets(ctx: StudyContext): Promise<SourceResult> {
   };
 
   const parts: string[] = [];
-  if (!hamError) parts.push(`${repeaters.length} HAM repeater(s) within ${outerMi} mi`);
+  if (!hamError) parts.push(`${repeaters.length} HAM repeater(s) within ${outerMi} mi${hamSource.includes('snapshot') ? ' (bundled snapshot)' : ''}`);
   if (isUS && !milError) parts.push(`${milSites.length} military installation(s) within ${milRadiusMi} mi`);
   if (milError && !isUS) parts.push('military sites skipped (US only)');
 

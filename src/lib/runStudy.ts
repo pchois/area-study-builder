@@ -1,4 +1,4 @@
-import type { GeocodeInput, Layer, SourceDef, SourceResult, SourceStatus, Study, StudyContext, StudyLocation } from '../types';
+import type { GeocodeInput, Layer, SourceDef, SourceMeta, SourceResult, SourceStatus, Study, StudyContext, StudyLocation } from '../types';
 import { COMPONENTS } from './components';
 import { geocode, lookupCountyFips } from './geocode';
 import { buildMatrix } from './scoring';
@@ -19,12 +19,14 @@ import { runEnvHealth } from './sources/envhealth';
 import { runAssets } from './sources/assets';
 import { runPressure } from './sources/pressure';
 import { runTactical } from './sources/tactical';
+import { runGmrs } from './sources/gmrs';
 import { assessTactical } from './tactical';
 import { deriveSustainment } from './sustainment';
 import { computeResilience } from './resilience';
+import { deriveVerdict } from './verdict';
 
 export const DISCLAIMER =
-  'Generated automatically from free public datasets (OpenStreetMap, US Census/Census Reporter, FEMA, USGS, NWS, Open-Meteo, NIFC, NASA POWER, EPA FRS (TRI/RMP), USACE NID, EPA radon zones, CDC, Wikidata, Hearham, HIFLD). Data may be incomplete, generalized, or out of date. This is a starting point for personal or community planning — not a substitute for a site-specific hazard assessment, professional engineering, or official emergency-management guidance. Verify critical items locally.';
+  'Generated automatically from free public datasets (OpenStreetMap, US Census/Census Reporter, FEMA, USGS, NWS, Open-Meteo, NIFC, NASA POWER, EPA FRS (TRI/RMP), USACE NID, EPA radon zones, CDC, Wikidata, Hearham, myGMRS, HIFLD). Data may be incomplete, generalized, or out of date. This is a starting point for personal or community planning — not a substitute for a site-specific hazard assessment, professional engineering, or official emergency-management guidance. Verify critical items locally.';
 
 const SOURCE_DEFS: SourceDef[] = [
   { id: 'overpass', label: 'Facilities, utilities & emergency services (OpenStreetMap)', component: 'resources', run: runOverpass },
@@ -43,6 +45,7 @@ const SOURCE_DEFS: SourceDef[] = [
   { id: 'assets', label: 'HAM repeaters & military installations (Hearham / HIFLD)', component: 'governance', run: runAssets },
   { id: 'pressure', label: 'Population pressure model (Wikidata)', component: 'population', run: runPressure },
   { id: 'tactical', label: 'Tactical terrain: approach routes, bridges & rivers (OpenStreetMap)', component: 'terrain', run: runTactical },
+  { id: 'gmrs', label: 'GMRS repeaters (myGMRS public directory)', component: 'infrastructure', run: runGmrs },
 ];
 
 export interface RunStudyOptions {
@@ -140,29 +143,27 @@ export async function runStudy(opts: RunStudyOptions): Promise<Study> {
   const layers: Layer[] = [];
   const facts: Record<string, any> = {};
   const gaps: string[] = [];
-  for (const { res } of results) {
+  const sourceMeta: Record<string, SourceMeta> = {};
+  for (const { def, res } of results) {
     if (res.layers?.length) layers.push(...res.layers);
     if (res.facts) Object.assign(facts, res.facts);
     if (res.gaps?.length) gaps.push(...res.gaps);
+    sourceMeta[def.id] = {
+      factsKeys: res.facts ? Object.keys(res.facts) : [],
+      layerIds: (res.layers || []).map((l) => l.id),
+      gaps: res.gaps || [],
+    };
   }
-  layers.sort((a, b) => COMPONENTS[a.component].order - COMPONENTS[b.component].order || a.label.localeCompare(b.label));
+  sortLayers(layers);
 
-  // Propagate infrastructure scan availability for the matrix.
-  facts.osm = facts.osm || undefined;
   if (location.approximate) {
-    gaps.unshift(
-      `Study center is approximate (${location.geocodeNote || 'exact address not matched'}). Distances and the map pin reflect that fallback — verify before relying on them.`,
-    );
+    gaps.unshift(approxGap(location) as string);
   }
   const uniqueGaps = Array.from(new Set(gaps));
 
   // Derived products: tactical terrain assessment, walkable-access / stock
-  // estimates, and the composite preparedness score.
-  assessTactical(facts);
-  facts.sustainment = deriveSustainment(facts, layers);
-  facts.resilience = computeResilience(facts);
-
-  const matrix = buildMatrix({ location, ringsMi, facts });
+  // estimates, the composite preparedness score and the threat verdict.
+  const matrix = finalizeDerived(facts, layers, location, ringsMi);
 
   const study: Study = {
     schemaVersion: 1,
@@ -175,6 +176,7 @@ export async function runStudy(opts: RunStudyOptions): Promise<Study> {
     facts,
     layers,
     sources: statuses.map((s) => ({ ...s })),
+    sourceMeta,
     matrix,
     gaps: uniqueGaps,
     disclaimer: DISCLAIMER,
@@ -182,6 +184,168 @@ export async function runStudy(opts: RunStudyOptions): Promise<Study> {
 
   emit('done');
   return study;
+}
+
+// ───────────────────────── retry failed sources ─────────────────────────
+
+/** Legacy saved studies predate sourceMeta; fall back to the facts keys each source writes. */
+const DEFAULT_FACTS_KEYS: Record<string, string[]> = {
+  overpass: ['osm'],
+  population: ['population'],
+  flood: ['flood'],
+  seismic: ['seismic'],
+  terrain: ['terrain'],
+  weather: ['nws', 'alerts', 'climate'],
+  fema: ['fema'],
+  fires: ['fires'],
+  nri: ['nri'],
+  epa: ['epa'],
+  dams: ['dams'],
+  solar: ['solar'],
+  envhealth: ['environment'],
+  assets: ['assets'],
+  pressure: ['pressure'],
+  tactical: ['tactical'],
+  gmrs: ['gmrs'],
+};
+
+function approxGap(location: StudyLocation): string | null {
+  return location.approximate
+    ? `Study center is approximate (${location.geocodeNote || 'exact address not matched'}). Distances and the map pin reflect that fallback — verify before relying on them.`
+    : null;
+}
+
+function sortLayers(layers: Layer[]): void {
+  layers.sort((a, b) => COMPONENTS[a.component].order - COMPONENTS[b.component].order || a.label.localeCompare(b.label));
+}
+
+function finalizeDerived(facts: Record<string, any>, layers: Layer[], location: StudyLocation, ringsMi: number[]) {
+  facts.osm = facts.osm || undefined;
+  assessTactical(facts);
+  facts.sustainment = deriveSustainment(facts, layers);
+  facts.resilience = computeResilience(facts);
+  facts.verdict = deriveVerdict(facts);
+  return buildMatrix({ location, ringsMi, facts });
+}
+
+function rebuildGaps(location: StudyLocation, meta: Record<string, SourceMeta>): string[] {
+  const gaps: string[] = [];
+  const ag = approxGap(location);
+  if (ag) gaps.push(ag);
+  for (const def of SOURCE_DEFS) {
+    const g = meta[def.id]?.gaps;
+    if (g?.length) gaps.push(...g);
+  }
+  return Array.from(new Set(gaps));
+}
+
+/** Source ids that failed or came back partial and can be retried. */
+export function failedSourceIds(study: Study): string[] {
+  const known = new Set(SOURCE_DEFS.map((d) => d.id));
+  return study.sources
+    .filter((s) => (s.status === 'error' || s.status === 'partial') && known.has(s.id))
+    .map((s) => s.id);
+}
+
+export interface RetrySourcesOptions {
+  /** Specific source ids to retry; defaults to every failed/partial source. */
+  ids?: string[];
+  onProgress?: (statuses: SourceStatus[]) => void;
+}
+
+/**
+ * Re-run only the failed (or listed) sources against the saved study and merge
+ * their facts, layers and gaps back in, then recompute the derived products.
+ * Legacy studies without sourceMeta are rebuilt with a full fresh run.
+ */
+export async function retrySources(study: Study, opts: RetrySourcesOptions = {}): Promise<Study> {
+  const defs = new Map(SOURCE_DEFS.map((d) => [d.id, d] as const));
+  const ids = (opts.ids?.length ? opts.ids : failedSourceIds(study)).filter((id) => defs.has(id));
+  if (!ids.length) return study;
+
+  if (!study.sourceMeta) {
+    const fresh = await runStudy({
+      name: study.name,
+      geocodeInput: { mode: 'coords', lat: study.location.lat, lon: study.location.lon },
+      ringsMi: study.ringsMi,
+      onProgress: (st) => opts.onProgress?.(st),
+    });
+    return { ...fresh, id: study.id, createdAt: study.createdAt, name: study.name };
+  }
+
+  const ctx: StudyContext = {
+    location: study.location,
+    ringsMi: study.ringsMi,
+    outerMi: study.outerMi,
+    isUS: study.location.countryCode === 'us',
+  };
+  const statuses: SourceStatus[] = study.sources.map((s) => ({ ...s }));
+  const setStatus = (id: string, patch: Partial<SourceStatus>) => {
+    const i = statuses.findIndex((s) => s.id === id);
+    if (i >= 0) statuses[i] = { ...statuses[i], ...patch };
+  };
+  const emit = () => opts.onProgress?.(statuses.map((s) => ({ ...s })));
+
+  for (const id of ids) setStatus(id, { status: 'running', message: 'Retrying…', durationMs: undefined, count: undefined });
+  emit();
+
+  const settled = await Promise.all(
+    ids.map(async (id) => {
+      const def = defs.get(id)!;
+      const started = performance.now();
+      try {
+        const res = await def.run(ctx);
+        setStatus(id, {
+          status: res.status,
+          message: res.message,
+          count: res.count,
+          durationMs: Math.round(performance.now() - started),
+          urls: res.urls,
+        });
+        emit();
+        return { id, res };
+      } catch (err: any) {
+        const msg = err?.message || String(err);
+        setStatus(id, { status: 'error', message: msg, durationMs: Math.round(performance.now() - started), urls: undefined });
+        emit();
+        const failed: SourceResult = { status: 'error', message: msg, gaps: [`${def.label} failed: ${msg}`] };
+        return { id, res: failed };
+      }
+    }),
+  );
+
+  const facts: Record<string, any> = { ...study.facts };
+  let layers: Layer[] = [...study.layers];
+  const meta: Record<string, SourceMeta> = { ...study.sourceMeta };
+
+  for (const { id, res } of settled) {
+    const prev = meta[id] || { factsKeys: DEFAULT_FACTS_KEYS[id] || [], layerIds: [], gaps: [] };
+    for (const k of prev.factsKeys) delete facts[k];
+    if (prev.layerIds.length) {
+      const drop = new Set(prev.layerIds);
+      layers = layers.filter((l) => !drop.has(l.id));
+    }
+    if (res.facts) Object.assign(facts, res.facts);
+    if (res.layers?.length) layers.push(...res.layers);
+    meta[id] = {
+      factsKeys: res.facts ? Object.keys(res.facts) : [],
+      layerIds: (res.layers || []).map((l) => l.id),
+      gaps: res.gaps || [],
+    };
+  }
+  sortLayers(layers);
+
+  const matrix = finalizeDerived(facts, layers, study.location, study.ringsMi);
+
+  return {
+    ...study,
+    facts,
+    layers,
+    sources: statuses,
+    sourceMeta: meta,
+    matrix,
+    gaps: rebuildGaps(study.location, meta),
+  };
 }
 
 export const SOURCE_META = SOURCE_DEFS.map(({ id, label, component }) => ({ id, label, component }));

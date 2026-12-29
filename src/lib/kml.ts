@@ -122,6 +122,16 @@ const PROP_LABELS: Record<string, string> = {
   emergency: 'Emergency',
   lat: 'Latitude',
   lon: 'Longitude',
+  callsign: 'Callsign',
+  frequency_mhz: 'Frequency (MHz)',
+  offset_khz: 'Offset (kHz)',
+  coverage_mi: 'Coverage radius (mi)',
+  haat_ft: 'HAAT (ft)',
+  ori: 'ORI (Open Repeater Initiative)',
+  travel: 'Travel tone (141.3)',
+  updated: 'Updated',
+  source: 'Source',
+  operational: 'Operational',
 };
 
 function propLabel(key: string): string {

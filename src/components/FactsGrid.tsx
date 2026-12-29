@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import type { Study } from '../types';
-import { fmtMi, fmtNum } from '../lib/util';
+import { downloadBlob, fmtMi, fmtNum, slugify } from '../lib/util';
 
 function Stat({ label, value }: { label: string; value: ReactNode }) {
   return (
@@ -20,13 +20,97 @@ const FACILITY_LABELS: [string, string][] = [
   ['supermarket', 'Supermarket'],
   ['fuel', 'Fuel station'],
   ['hardware', 'Hardware / DIY'],
+  ['farm', 'Farms & food production'],
+  ['water', 'Water works'],
+  ['wastewater', 'Wastewater plant'],
 ];
 
 function Unavailable({ what }: { what: string }) {
   return <div className="hint">{what} not available for this location.</div>;
 }
 
+/** CSV export of the amateur-repeater list (nearest first). */
+function repeaterCsv(repeaters: any[]): string {
+  const esc = (v: unknown) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ['Callsign', 'Frequency (MHz)', 'Offset (MHz)', 'Band', 'Mode', 'Tone', 'Use', 'Distance (mi)', 'Bearing', 'City', 'Latitude', 'Longitude'];
+  const rows = repeaters.map((r) =>
+    [
+      r.callsign,
+      r.frequencyMhz ?? '',
+      r.offsetKhz != null ? Number(r.offsetKhz) / 1000 : '',
+      r.band ?? '',
+      r.mode ?? '',
+      r.tone ?? '',
+      r.operational === true ? 'OPEN' : r.operational === false ? 'CLOSED' : '',
+      r.distanceMi ?? '',
+      r.bearing ?? '',
+      r.city ?? '',
+      r.lat ?? '',
+      r.lon ?? '',
+    ]
+      .map(esc)
+      .join(','),
+  );
+  return [header.join(','), ...rows].join('\n');
+}
+
+const REPEATERS_PER_PAGE = 10;
+
+/** Short date label from an ISO timestamp ("2026-02-22T00:00:00.000Z" → "2026-02-22"). */
+function fmtUpdated(v: unknown): string {
+  if (!v) return '—';
+  const s = String(v);
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s;
+}
+
+/** Transmit offset from kHz → "+5 MHz" / "−0.6 MHz" / "0 (simplex)". */
+function fmtOffset(khz: unknown): string {
+  const n = typeof khz === 'number' ? khz : Number(khz);
+  if (khz === null || khz === undefined || !Number.isFinite(n)) return '—';
+  const mhz = n / 1000;
+  if (mhz === 0) return '0 (simplex)';
+  const abs = Math.abs(mhz);
+  const s = abs % 1 === 0 ? abs.toFixed(0) : String(Math.round(abs * 1000) / 1000);
+  return `${mhz > 0 ? '+' : '−'}${s} MHz`;
+}
+
+/** CSV export of the GMRS repeater snapshot (nearest first). */
+function gmrsCsv(repeaters: any[]): string {
+  const esc = (v: unknown) => {
+    const s = v === null || v === undefined ? '' : String(v);
+    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const header = ['Name', 'Town', 'State', 'Type', 'Status', 'ORI', 'Travel tone', 'Distance (mi)', 'Bearing', 'Coverage radius (mi)', 'HAAT (ft)', 'Latitude', 'Longitude', 'Last modified', 'myGMRS ID'];
+  const rows = repeaters.map((r) =>
+    [
+      r.name,
+      r.location ?? '',
+      r.state ?? '',
+      r.type ?? '',
+      r.status ?? '',
+      r.ori ?? '',
+      r.travel ?? '',
+      r.distanceMi ?? '',
+      r.bearing ?? '',
+      r.radiusMi ?? '',
+      r.haatFt ?? '',
+      r.lat ?? '',
+      r.lon ?? '',
+      r.modified ?? '',
+      r.id ?? '',
+    ]
+      .map(esc)
+      .join(','),
+  );
+  return [header.join(','), ...rows].join('\n');
+}
+
 export default function FactsGrid({ study }: { study: Study }) {
+  const [repeaterPage, setRepeaterPage] = useState(0);
+  const [gmrsPage, setGmrsPage] = useState(0);
   const f = study.facts || {};
   const t = f.terrain;
   const fl = f.flood;
@@ -83,6 +167,65 @@ export default function FactsGrid({ study }: { study: Study }) {
               </>
             ) : (
               <Unavailable what="Preparedness score (insufficient data)" />
+            )}
+          </div>
+        );
+      })()}
+
+      {/* Threat verdict (derived from FEMA NRI) */}
+      {(() => {
+        const v = f.verdict;
+        if (!v) return null;
+        return (
+          <div className="card fact-card wide">
+            <h2>Threat level &amp; priority actions</h2>
+            {v.available ? (
+              <>
+                <div className="stats-row">
+                  <Stat label="Threat level" value={`${v.score}/100 (${v.band})`} />
+                  <Stat label="FEMA NRI overall" value={v.nriOverall || '—'} />
+                  <Stat
+                    label="Primary concern"
+                    value={v.primaryConcerns?.[0] ? `${v.primaryConcerns[0].hazard} — ${v.primaryConcerns[0].rating}` : '—'}
+                  />
+                </div>
+                <div className="hint" style={{ marginBottom: 6 }}>
+                  {v.summary}
+                </div>
+                {v.prepareFirst?.length > 0 && (
+                  <div className="subblock">
+                    <b>Prepare for these first</b>
+                    <ul className="recent-list">
+                      {v.prepareFirst.map((a: any, i: number) => (
+                        <li key={i}>
+                          <b>{a.hazard}:</b> {a.action}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                <div className="table-scroll">
+                  <table className="mini-table">
+                    <thead>
+                      <tr>
+                        <th>Highest-rated hazards (FEMA NRI)</th>
+                        <th>Rating</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {v.primaryConcerns.map((h: any, i: number) => (
+                        <tr key={i}>
+                          <td>{h.hazard}</td>
+                          <td>{h.rating}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="hint">{v.method}</div>
+              </>
+            ) : (
+              <Unavailable what="Threat verdict" />
             )}
           </div>
         );
@@ -191,7 +334,45 @@ export default function FactsGrid({ study }: { study: Study }) {
               <div><span>Days ≤32°F / ≤10°F</span><b>{c.freezeDays32PerYear} / {c.hardFreezeDays10PerYear} per yr</b></div>
               <div><span>Days with ≥1 in precip</span><b>{c.heavyPrecipDays1inPerYear} / yr</b></div>
               <div><span>Max gust in period</span><b>{c.maxGustMph ?? '—'} mph</b></div>
+              {c.snowfallAnnualIn != null && (
+                <div><span>Avg annual snowfall</span><b>{c.snowfallAnnualIn} in</b></div>
+              )}
+              {c.recordHighF != null && (
+                <div><span>Record high / low (period)</span><b>{c.recordHighF}°F / {c.recordLowF ?? '—'}°F</b></div>
+              )}
             </div>
+            {c.frost && (
+              <div className="subblock" style={{ marginTop: 8 }}>
+                <b>Growing season</b>
+                <div className="stats-row">
+                  <Stat label="Last spring frost (median)" value={c.frost.lastSpring?.label || '—'} />
+                  <Stat label="First fall frost (median)" value={c.frost.firstFall?.label || '—'} />
+                  <Stat label="Growing days" value={c.frost.growingDays != null ? `${c.frost.growingDays} days` : '—'} />
+                </div>
+              </div>
+            )}
+            {c.monthlyNormals?.length > 0 && (
+              <div className="table-scroll" style={{ marginTop: 8 }}>
+                <table className="mini-table">
+                  <thead>
+                    <tr>
+                      <th>Month</th>
+                      <th>Avg low (°F)</th>
+                      <th>Avg high (°F)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {c.monthlyNormals.map((m: any) => (
+                      <tr key={m.month}>
+                        <td>{m.month}</td>
+                        <td>{m.avgLowF ?? '—'}</td>
+                        <td>{m.avgHighF ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             {nws && (
               <div className="hint">
                 NWS office: {nws.officeId || '—'}{nws.city ? ` (${nws.city}, ${nws.state})` : ''}
@@ -256,9 +437,84 @@ export default function FactsGrid({ study }: { study: Study }) {
                   <Stat label="Median home value" value={pop.community.medianHomeValue ? `$${fmtNum(pop.community.medianHomeValue)}` : '—'} />
                   <Stat label="Median gross rent" value={pop.community.medianGrossRent ? `$${fmtNum(pop.community.medianGrossRent)}/mo` : '—'} />
                 </div>
+                {pop.community.householdMix && (
+                  <div className="subblock" style={{ marginTop: 10 }}>
+                    <b>Household mix (% of households)</b>
+                    <div className="table-scroll">
+                      <table className="mini-table">
+                        <thead>
+                          <tr>
+                            <th>Household type</th>
+                            <th>Share</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr><td>Couples with kids</td><td>{pop.community.householdMix.couplesWithKidsPct != null ? `${pop.community.householdMix.couplesWithKidsPct}%` : '—'}</td></tr>
+                          <tr><td>Couples, no kids at home</td><td>{pop.community.householdMix.couplesNoKidsPct != null ? `${pop.community.householdMix.couplesNoKidsPct}%` : '—'}</td></tr>
+                          <tr><td>Single parents</td><td>{pop.community.householdMix.singleParentsPct != null ? `${pop.community.householdMix.singleParentsPct}%` : '—'}</td></tr>
+                          <tr><td>Living alone</td><td>{pop.community.householdMix.livingAlonePct != null ? `${pop.community.householdMix.livingAlonePct}%` : '—'}</td></tr>
+                          <tr><td>Other households</td><td>{pop.community.householdMix.otherPct != null ? `${pop.community.householdMix.otherPct}%` : '—'}</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+                {pop.community.ageBrackets?.length > 0 && (
+                  <div className="subblock" style={{ marginTop: 10 }}>
+                    <b>Age distribution (% of residents)</b>
+                    <div className="table-scroll">
+                      <table className="mini-table">
+                        <thead>
+                          <tr>
+                            <th>Age bracket</th>
+                            <th>Share</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {pop.community.ageBrackets.map((b: any) => (
+                            <tr key={b.label}>
+                              <td>{b.label}</td>
+                              <td>{b.pct != null ? `${b.pct}%` : '—'}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+                {pop.community.broadbandPct != null && (
+                  <div className="hint">Households with a broadband subscription: {pop.community.broadbandPct}% (ACS B28002).</div>
+                )}
                 <div className="hint">
-                  ACS 5-year estimates aggregated over whole tracts whose centroid falls in the outer ring (tables B01001, B11001, B15003, B23025, B25077, B25064). Approximate.
+                  ACS 5-year estimates aggregated over whole tracts whose centroid falls in the outer ring (tables B01001, B11001, B11003, B15003, B23025, B28002, B25077, B25064). Approximate.
                 </div>
+              </div>
+            )}
+            {pop.countyProfile?.industries?.length > 0 && (
+              <div className="subblock" style={{ marginTop: 12 }}>
+                <b>
+                  Employment by industry — {pop.countyProfile.name || 'county'}
+                  {pop.countyProfile.totalWorkers ? ` (${fmtNum(pop.countyProfile.totalWorkers)} workers)` : ''}
+                </b>
+                <div className="table-scroll">
+                  <table className="mini-table">
+                    <thead>
+                      <tr>
+                        <th>Industry</th>
+                        <th>Share</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {pop.countyProfile.industries.slice(0, 8).map((x: any) => (
+                        <tr key={x.label}>
+                          <td>{x.label}</td>
+                          <td>{x.pct != null ? `${x.pct}%` : '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="hint">{pop.countyProfile.source}.</div>
               </div>
             )}
           </>
@@ -285,15 +541,54 @@ export default function FactsGrid({ study }: { study: Study }) {
                   {FACILITY_LABELS.map(([key, label]) => (
                     <tr key={key}>
                       <td>{label}</td>
-                      <td>{fmtMi(osm.nearestMi?.[key])}</td>
+                      <td>
+                        {osm.nearestName?.[key] ? (
+                          <>
+                            {osm.nearestName[key]} — {fmtMi(osm.nearestMi?.[key])}
+                          </>
+                        ) : (
+                          fmtMi(osm.nearestMi?.[key])
+                        )}
+                      </td>
                       <td>{fmtNum(osm.counts?.[key] ?? 0)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
+            {osm.airports && (
+              <div className="kv-list">
+                <div>
+                  <span>Airfields in range</span>
+                  <b>
+                    {osm.airports.total} — {osm.airports.commercialCount} regional / {osm.airports.smallCount} small strips
+                  </b>
+                </div>
+                {osm.airports.nearestCommercial && (
+                  <div>
+                    <span>Nearest regional airport</span>
+                    <b>
+                      {osm.airports.nearestCommercial.name} — {fmtMi(osm.airports.nearestCommercial.distanceMi)}
+                    </b>
+                  </div>
+                )}
+                {osm.airports.nearestSmall && (
+                  <div>
+                    <span>Nearest small strip</span>
+                    <b>
+                      {osm.airports.nearestSmall.name} — {fmtMi(osm.airports.nearestSmall.distanceMi)}
+                    </b>
+                  </div>
+                )}
+              </div>
+            )}
             <div className="hint">
               Straight-line distances within the {study.outerMi}-mile ring. {populationStats ? '' : ''}OSM coverage varies — verify critical facilities yourself.
+            </div>
+            <div className="hint">
+              How fast each resource type runs out if the trucks stop: groceries &amp; big box — stripped in 24–72 h; fuel — drains in days (pumps need grid power);
+              medical &amp; pharmacy — care continues but becomes a crowd magnet; farms &amp; food production — renewable (worth more as a relationship built now);
+              hardware &amp; farm supply — the restock-yourself category.
             </div>
           </>
         ) : (
@@ -487,6 +782,30 @@ export default function FactsGrid({ study }: { study: Study }) {
                   <Stat label="Significant" value={fmtNum(dams.significantCount)} />
                   <Stat label="Low hazard" value={fmtNum(dams.lowCount)} />
                 </div>
+                {(dams.eapCompliancePct != null || dams.avgAgeYears != null || dams.primaryPurposes?.length > 0) && (
+                  <div className="kv-list">
+                    {dams.eapCompliancePct != null && (
+                      <div>
+                        <span>EAP on record (high-hazard)</span>
+                        <b>
+                          {dams.eapCompliancePct}%{dams.missingEapCount != null ? ` · ${dams.missingEapCount} missing` : ''} of {dams.eapHighHazardCount}
+                        </b>
+                      </div>
+                    )}
+                    {dams.avgAgeYears != null && (
+                      <div>
+                        <span>Average dam age</span>
+                        <b>{dams.avgAgeYears} yrs</b>
+                      </div>
+                    )}
+                    {dams.primaryPurposes?.length > 0 && (
+                      <div>
+                        <span>Primary purposes</span>
+                        <b>{dams.primaryPurposes.map((p: any) => `${p.purpose} (${p.count})`).join(' · ')}</b>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {dams.nearestName && (
                   <div className="kv-list">
                     <div><span>Nearest dam</span><b>{dams.nearestName} ({dams.nearestHazard || '?'} hazard) — {dams.nearestMi != null ? fmtMi(dams.nearestMi) : '—'}</b></div>
@@ -542,6 +861,15 @@ export default function FactsGrid({ study }: { study: Study }) {
                 </div>
                 <div className="kv-list">
                   <div><span>Clear-sky irradiance</span><b>{sol.annualClearSky != null ? `${fmtNum(sol.annualClearSky, 1)} ${sol.unit}` : '—'}</b></div>
+                  {sol.winterTiltDeg != null && (
+                    <div><span>Winter tilt adjustment</span><b>{sol.optimalTiltDeg != null ? `${sol.optimalTiltDeg}° → ` : ''}{sol.winterTiltDeg}°</b></div>
+                  )}
+                  {sol.decemberPeakSunHours != null && (
+                    <div><span>December peak sun hours</span><b>{fmtNum(sol.decemberPeakSunHours, 1)} h/day</b></div>
+                  )}
+                  {sol.panel400DecWh != null && (
+                    <div><span>400 W panel, December (est.)</span><b>≈{fmtNum(sol.panel400DecWh)} Wh/day (0.8 derate)</b></div>
+                  )}
                   {sol.hardinessZone && (
                     <div><span>Est. USDA hardiness zone</span><b>Zone {sol.hardinessZone}</b></div>
                   )}
@@ -549,6 +877,26 @@ export default function FactsGrid({ study }: { study: Study }) {
                     <div><span>Avg annual extreme min</span><b>{fmtNum(sol.annualMinTempF, 1)}°F</b></div>
                   )}
                 </div>
+                {sol.daylight?.length > 0 && (
+                  <div className="table-scroll" style={{ marginTop: 8 }}>
+                    <table className="mini-table">
+                      <thead>
+                        <tr>
+                          <th>Seasonal daylight (calculated)</th>
+                          <th>Hours</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {sol.daylight.map((d: any) => (
+                          <tr key={d.label}>
+                            <td>{d.label}</td>
+                            <td>{d.text}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
                 {sol.monthly?.length > 0 && (
                   <div className="table-scroll">
                     <table className="mini-table">
@@ -620,8 +968,17 @@ export default function FactsGrid({ study }: { study: Study }) {
               const ham = a?.ham?.available ? a.ham : null;
               const mil = a?.military?.available ? a.military : null;
               if (!a) return null;
+              const allRepeaters: any[] = ham?.repeaters || [];
+              const repeaterPageCount = Math.max(1, Math.ceil(allRepeaters.length / REPEATERS_PER_PAGE));
+              const repeaterPageIdx = Math.min(Math.max(0, repeaterPage), repeaterPageCount - 1);
+              const pageRows = allRepeaters.slice(
+                repeaterPageIdx * REPEATERS_PER_PAGE,
+                repeaterPageIdx * REPEATERS_PER_PAGE + REPEATERS_PER_PAGE,
+              );
+              const pageStart = allRepeaters.length ? repeaterPageIdx * REPEATERS_PER_PAGE + 1 : 0;
+              const pageEnd = Math.min(allRepeaters.length, (repeaterPageIdx + 1) * REPEATERS_PER_PAGE);
               return (
-              <div className="card fact-card">
+              <div className="card fact-card wide">
               <h2>HAM repeaters &amp; military installations</h2>
               <div className="stats-row">
               <Stat label="Amateur repeaters" value={ham ? fmtNum(ham.totalCount) : '—'} />
@@ -630,32 +987,75 @@ export default function FactsGrid({ study }: { study: Study }) {
               <Stat label="Nearest site" value={mil?.nearestMi != null ? fmtMi(mil.nearestMi) : '—'} />
               </div>
               {ham && ham.repeaters?.length > 0 && (
+              <>
+              <div className="subblock" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+                <b>Repeaters within {ham.radiusMi} mi — showing {pageStart}–{pageEnd} of {fmtNum(ham.totalCount)}</b>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => setRepeaterPage(repeaterPageIdx - 1)}
+                  disabled={repeaterPageIdx <= 0}
+                >
+                  Previous
+                </button>
+                <span className="hint">Page {repeaterPageIdx + 1} of {repeaterPageCount}</span>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() => setRepeaterPage(repeaterPageIdx + 1)}
+                  disabled={repeaterPageIdx >= repeaterPageCount - 1}
+                >
+                  Next
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() =>
+                    downloadBlob(
+                      `${slugify(study.name)}-repeaters.csv`,
+                      new Blob([repeaterCsv(ham.repeaters)], { type: 'text/csv;charset=utf-8' }),
+                    )
+                  }
+                  title="Download the full repeater list as CSV"
+                >
+                  Download repeaters CSV
+                </button>
+              </div>
               <div className="table-scroll">
               <table className="mini-table">
                 <thead>
                   <tr>
                     <th>Callsign</th>
                     <th>Frequency</th>
+                    <th>Offset</th>
                     <th>Band</th>
                     <th>Mode</th>
+                    <th>Tone</th>
+                    <th>Use</th>
                     <th>Distance</th>
                     <th>Bearing</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {ham.repeaters.slice(0, 6).map((r: any, i: number) => (
-                    <tr key={i}>
-                      <td>{r.callsign}</td>
-                      <td>{r.frequencyMhz != null ? `${r.frequencyMhz} MHz` : '—'}</td>
-                      <td>{r.band}</td>
-                      <td>{r.mode || '—'}</td>
-                      <td>{fmtMi(r.distanceMi)}</td>
-                      <td>{r.bearing}</td>
+                    <th>City</th>
                     </tr>
-                  ))}
+                    </thead>
+                    <tbody>
+                    {pageRows.map((r: any, i: number) => (
+                    <tr key={repeaterPageIdx * REPEATERS_PER_PAGE + i}>
+                    <td>{r.callsign}</td>
+                    <td>{r.frequencyMhz != null ? `${r.frequencyMhz} MHz` : '—'}</td>
+                    <td>{fmtOffset(r.offsetKhz)}</td>
+                    <td>{r.band}</td>
+                    <td>{r.mode || '—'}</td>
+                    <td>{r.tone || '—'}</td>
+                    <td>{r.operational === true ? 'OPEN' : r.operational === false ? 'CLOSED' : '—'}</td>
+                    <td>{fmtMi(r.distanceMi)}</td>
+                    <td>{r.bearing}</td>
+                    <td>{r.city || '—'}</td>
+                    </tr>
+                    ))}
                 </tbody>
               </table>
               </div>
+              </>
               )}
               {mil && mil.sites?.length > 0 && (
               <div className="table-scroll">
@@ -682,8 +1082,103 @@ export default function FactsGrid({ study }: { study: Study }) {
               </div>
               )}
               <div className="hint">
-              Amateur repeaters from the Hearham open repeater list (within {study.outerMi} mi). Military installations from HIFLD MIRTA (US only, within {mil?.radiusMi ?? '—'} mi). Repeater operational status is self-reported.
+              Amateur repeaters from the Hearham open repeater list (within {study.outerMi} mi{ham?.source ? `; ${ham.source}` : ''}). The table pages {REPEATERS_PER_PAGE} repeaters at a time (nearest first) — use Previous/Next or “Download repeaters CSV” for the full list. Hearham does not publish per-repeater update dates. Military installations from HIFLD MIRTA (US only, within {mil?.radiusMi ?? '—'} mi). Repeater operational status is self-reported; "Use" reflects the listed operational flag.
               </div>
+              </div>
+              );
+              })()}
+
+              {/* GMRS repeaters (myGMRS public directory snapshot) */}
+              {(() => {
+              const g = f.gmrs;
+              if (!g) return null;
+              const allGmrs: any[] = g.repeaters || [];
+              const gmrsPageCount = Math.max(1, Math.ceil(allGmrs.length / REPEATERS_PER_PAGE));
+              const gmrsPageIdx = Math.min(Math.max(0, gmrsPage), gmrsPageCount - 1);
+              const gmrsRows = allGmrs.slice(gmrsPageIdx * REPEATERS_PER_PAGE, gmrsPageIdx * REPEATERS_PER_PAGE + REPEATERS_PER_PAGE);
+              const gmrsStart = allGmrs.length ? gmrsPageIdx * REPEATERS_PER_PAGE + 1 : 0;
+              const gmrsEnd = Math.min(allGmrs.length, (gmrsPageIdx + 1) * REPEATERS_PER_PAGE);
+              return (
+              <div className="card fact-card wide">
+              <h2>GMRS repeaters (myGMRS public directory)</h2>
+              {g.available ? (
+              <>
+              <div className="stats-row">
+                <Stat label="GMRS repeaters" value={fmtNum(g.totalCount)} />
+                <Stat label="Nearest" value={g.nearestMi != null ? `${g.nearestName || '—'} · ${fmtMi(g.nearestMi)}` : '—'} />
+                <Stat label="Online" value={fmtNum(g.onlineCount)} />
+                <Stat label="Open systems" value={fmtNum(g.openCount)} />
+              </div>
+              {allGmrs.length > 0 ? (
+              <>
+              <div className="subblock" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 }}>
+                <b>GMRS repeaters within {g.radiusMi} mi — showing {gmrsStart}–{gmrsEnd} of {fmtNum(g.totalCount)}</b>
+                <button type="button" className="btn small" onClick={() => setGmrsPage(gmrsPageIdx - 1)} disabled={gmrsPageIdx <= 0}>
+                  Previous
+                </button>
+                <span className="hint">Page {gmrsPageIdx + 1} of {gmrsPageCount}</span>
+                <button type="button" className="btn small" onClick={() => setGmrsPage(gmrsPageIdx + 1)} disabled={gmrsPageIdx >= gmrsPageCount - 1}>
+                  Next
+                </button>
+                <button
+                  type="button"
+                  className="btn small"
+                  onClick={() =>
+                    downloadBlob(
+                      `${slugify(study.name)}-gmrs-repeaters.csv`,
+                      new Blob([gmrsCsv(allGmrs)], { type: 'text/csv;charset=utf-8' }),
+                    )
+                  }
+                  title="Download the full GMRS repeater list as CSV"
+                >
+                  Download GMRS CSV
+                </button>
+              </div>
+              <div className="table-scroll">
+                <table className="mini-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Town</th>
+                      <th>Type</th>
+                      <th>Status</th>
+                      <th>Travel tone</th>
+                      <th>Updated</th>
+                      <th>Coverage</th>
+                      <th>HAAT</th>
+                      <th>Distance</th>
+                      <th>Bearing</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {gmrsRows.map((r: any, i: number) => (
+                      <tr key={gmrsPageIdx * REPEATERS_PER_PAGE + i}>
+                        <td>{r.name}</td>
+                        <td>{[r.location, r.state].filter(Boolean).join(', ') || '—'}</td>
+                        <td>{r.type || '—'}</td>
+                        <td>{r.status || '—'}</td>
+                        <td>{r.travel || '—'}</td>
+                        <td>{fmtUpdated(r.modified)}</td>
+                        <td>{r.radiusMi != null && r.radiusMi > 0 ? `${fmtNum(r.radiusMi)} mi` : '—'}</td>
+                        <td>{r.haatFt != null ? `${fmtNum(r.haatFt)} ft` : '—'}</td>
+                        <td>{fmtMi(r.distanceMi)}</td>
+                        <td>{r.bearing}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              </>
+              ) : (
+                <div className="hint">No GMRS repeaters are listed in the myGMRS public directory within {g.radiusMi} mi.</div>
+              )}
+              <div className="hint">
+                Source: {g.source}{g.generated ? ` — snapshot dated ${g.generated}` : ''}. The table pages {REPEATERS_PER_PAGE} listings at a time (nearest first) — use Previous/Next or “Download GMRS CSV” for the full list. {g.note} “Updated” is the listing's last-modified date in the myGMRS directory. Offsets are not listed because myGMRS omits output frequencies for anonymous access — GMRS repeater channels all use a standard +5 MHz offset (462.x MHz out / 467.x MHz in).
+              </div>
+              </>
+              ) : (
+              <Unavailable what="GMRS repeater directory" />
+              )}
               </div>
               );
               })()}
@@ -703,6 +1198,8 @@ export default function FactsGrid({ study }: { study: Study }) {
                 <Stat label={`Settlements ≥5k within ${p.radiusMi} mi`} value={fmtNum(p.centersCount)} />
                 <Stat label="Nearest major metro" value={p.nearestMajor ? `${p.nearestMajor.name} · ${fmtMi(p.nearestMajor.distanceMi)} ${p.nearestMajor.bearing}` : '—'} />
                 <Stat label="Est. arrival (30 mph)" value={p.nearestMajor ? `~${p.nearestMajor.etaHours} h` : '—'} />
+              <Stat label="Within 2-hour drive" value={p.populationWithin2HourDrive != null ? fmtNum(p.populationWithin2HourDrive) : '—'} />
+              <Stat label="Within model radius" value={p.populationWithinRadiusMi != null ? fmtNum(p.populationWithinRadiusMi) : '—'} />
                 <Stat label="Highest pressure from" value={p.highestSector ? `${p.highestSector.sector} (${p.highestSector.sharePct}%)` : '—'} />
                 <Stat label="Quietest approach" value={p.quietestApproach ? `${p.quietestApproach.sector} (${p.quietestApproach.sharePct}%)` : '—'} />
               </div>
@@ -734,6 +1231,39 @@ export default function FactsGrid({ study }: { study: Study }) {
                   </table>
                 </div>
               )}
+              {p.corridors?.length > 0 && (
+                <div className="subblock" style={{ marginTop: 10 }}>
+                  <b>Modeled exodus corridors</b>
+                  <div className="table-scroll">
+                    <table className="mini-table">
+                      <thead>
+                        <tr>
+                          <th>Source metro</th>
+                          <th>Cluster pop</th>
+                          <th>Heading</th>
+                          <th>Approach from</th>
+                          <th>Est. flow</th>
+                          <th>Tier</th>
+                          <th>ETA</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {p.corridors.map((c: any, i: number) => (
+                          <tr key={i}>
+                            <td>{c.source}</td>
+                            <td>{fmtNum(c.clusterPopulation)}</td>
+                            <td>{c.heading}</td>
+                            <td>{c.bearingFromSite} · {fmtMi(c.distanceMi)}</td>
+                            <td>{fmtNum(c.estFlow)}</td>
+                            <td>{c.tier}</td>
+                            <td>~{c.etaHours} h</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
               <div className="hint">{p.method}</div>
               </>
               ) : (
@@ -759,6 +1289,75 @@ export default function FactsGrid({ study }: { study: Study }) {
                 <Stat label="Approach routes" value={`${t.roadCount ?? 0} from ${a?.approachQuadrants?.length ?? 0} quadrant(s)`} />
                 <Stat label="Bridges in range" value={fmtNum(t.bridgeCount ?? 0)} />
               </div>
+              {a?.subscores?.length > 0 && (
+                <div className="subblock" style={{ marginTop: 8 }}>
+                  <b>Sub-assessments</b>
+                  <div className="table-scroll">
+                    <table className="mini-table">
+                      <thead>
+                        <tr>
+                          <th>Dimension</th>
+                          <th>Score</th>
+                          <th>Confidence</th>
+                          <th>Priority</th>
+                          <th>Summary</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {a.subscores.map((s: any) => (
+                          <tr key={s.id}>
+                            <td>{s.label}</td>
+                            <td>{s.score != null ? `${s.score}/100` : '—'}</td>
+                            <td>{s.confidence}</td>
+                            <td>{s.priority}</td>
+                            <td>{s.summary}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  {a.subscores.map((s: any) =>
+                    s.implications?.length ? (
+                      <div key={s.id} style={{ marginTop: 6 }}>
+                        <b>{s.label} — implications</b>
+                        <ul className="recent-list">
+                          {s.implications.map((x: string, i: number) => (
+                            <li key={i}>{x}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    ) : null,
+                  )}
+                </div>
+              )}
+              {t.quadrants && (
+                <div className="subblock" style={{ marginTop: 8 }}>
+                  <b>Approach exposure by direction</b>
+                  <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', height: 70 }}>
+                    {['N', 'E', 'S', 'W'].map((q) => {
+                      const val = t.quadrants[q] || 0;
+                      const max = Math.max(1, ...['N', 'E', 'S', 'W'].map((k) => t.quadrants[k] || 0));
+                      return (
+                        <div key={q} style={{ textAlign: 'center', flex: 1 }}>
+                          <div style={{ height: 42, display: 'flex', alignItems: 'flex-end', justifyContent: 'center' }}>
+                            <div
+                              style={{
+                                width: 22,
+                                height: Math.max(2, (val / max) * 42),
+                                background: '#c0703a',
+                                borderRadius: 3,
+                              }}
+                            />
+                          </div>
+                          <div className="hint tiny">
+                            {q} · {val}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
               {a?.considerations?.length > 0 && (
                 <ul className="recent-list">
                   {a.considerations.map((c: string, i: number) => (

@@ -110,9 +110,20 @@ export interface Study {
   facts: Record<string, any>;
   layers: Layer[];
   sources: SourceStatus[];
+  /** Per-source bookkeeping so a failed source can be retried without re-running everything. */
+  sourceMeta?: Record<string, SourceMeta>;
   matrix: ThreatRow[];
   gaps: string[];
   disclaimer: string;
+}
+
+export interface SourceMeta {
+  /** fact keys this source wrote into study.facts */
+  factsKeys: string[];
+  /** layer ids this source emitted */
+  layerIds: string[];
+  /** data gaps contributed by this source */
+  gaps: string[];
 }
 
 export interface SourceResult {

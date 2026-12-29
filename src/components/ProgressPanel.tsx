@@ -26,7 +26,15 @@ export function StatusSummary({ statuses }: { statuses: SourceStatus[] }) {
   return <span>{parts.join(' · ') || 'no results'}</span>;
 }
 
-export function SourceLog({ statuses }: { statuses: SourceStatus[] }) {
+export function SourceLog({
+  statuses,
+  onRetry,
+  retrying,
+}: {
+  statuses: SourceStatus[];
+  onRetry?: (id: string) => void;
+  retrying?: boolean;
+}) {
   return (
     <ul className="src-list">
       {statuses.map((s) => (
@@ -45,6 +53,17 @@ export function SourceLog({ statuses }: { statuses: SourceStatus[] }) {
               </span>
             ) : null}
           </span>
+          {(s.status === 'error' || s.status === 'partial') && onRetry && (
+            <button
+              type="button"
+              className="btn small src-retry"
+              onClick={() => onRetry(s.id)}
+              disabled={!!retrying}
+              title="Run this source again"
+            >
+              {retrying ? '…' : 'Retry'}
+            </button>
+          )}
           {s.durationMs !== undefined && <span className="src-time">{(s.durationMs / 1000).toFixed(1)}s</span>}
         </li>
       ))}

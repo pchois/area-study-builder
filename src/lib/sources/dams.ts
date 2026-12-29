@@ -8,9 +8,11 @@ import { distanceMiles, fetchJson, round } from '../util';
  * CORS-enabled). US-only.
  */
 const NID_QUERY_URL =
+  'https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/NID_v1/FeatureServer/0/query';
+/** USACE's own service (no CORS header; reached via the Vite dev proxy when available). */
+const NID_USACE_PROXY_URL = '/usace/nid/FeatureServer/0/query';
+const NID_USACE_DIRECT_URL =
   'https://geospatial.sec.usace.army.mil/dls/rest/services/NID/National_Inventory_of_Dams_Public_Service/FeatureServer/0/query';
-/** Same query via the Vite dev/preview proxy (the USACE server sends no CORS origin header). */
-const NID_PROXY_URL = '/usace/nid/FeatureServer/0/query';
 
 const MAX_DISPLAY = 50;
 const OUT_FIELDS = [
@@ -25,6 +27,7 @@ const OUT_FIELDS = [
   'YEAR_COMPLETED',
   'CONDITION_ASSESSMENT',
   'EAP_PREPARED',
+  'PRIMARY_PURPOSE',
   'STATE',
   'COUNTYSTATE',
 ].join(',');
@@ -46,6 +49,7 @@ interface DamRecord {
   yearCompleted: number | null;
   conditionAssessment: string | null;
   eapStatus: string | null;
+  purpose: string | null;
   state: string | null;
   county: string | null;
   nidId: string | null;
@@ -54,6 +58,7 @@ interface DamRecord {
 export async function runDams(ctx: StudyContext): Promise<SourceResult> {
   const { location, outerMi, isUS } = ctx;
   const urls = [NID_QUERY_URL];
+  const gaps: string[] = [];
 
   if (!isUS) {
     return {
@@ -82,18 +87,30 @@ export async function runDams(ctx: StudyContext): Promise<SourceResult> {
     });
 
     let data: any;
-    try {
-      data = await fetchJson<any>(`${NID_PROXY_URL}?${params}`, {
-        timeoutMs: 45000,
-        headers: { Accept: 'application/json' },
-      });
-    } catch {
-      data = await fetchJson<any>(`${NID_QUERY_URL}?${params}`, {
-        timeoutMs: 45000,
-        headers: { Accept: 'application/json' },
-      });
+    let usedUrl = NID_QUERY_URL;
+    const tries: [string, string][] = [
+      [NID_QUERY_URL, 'NID (ArcGIS Online mirror)'],
+      [NID_USACE_PROXY_URL, 'USACE proxy'],
+      [NID_USACE_DIRECT_URL, 'USACE direct'],
+    ];
+    let lastErr: unknown = null;
+    for (const [url, label] of tries) {
+      try {
+        data = await fetchJson<any>(`${url}?${params}`, {
+          timeoutMs: 45000,
+          headers: { Accept: 'application/json' },
+        });
+        if (data?.error) throw new Error(data.error.message || 'NID service error');
+        usedUrl = url;
+        break;
+      } catch (err) {
+        lastErr = err;
+        gaps.push(`NID lookup via ${label} failed (${(err as any)?.message || err}).`);
+      }
     }
-    if (data?.error) throw new Error(data.error.message || 'NID service error');
+    if (!data) throw lastErr instanceof Error ? lastErr : new Error('NID service unavailable');
+    urls[0] = usedUrl;
+    if (usedUrl === NID_QUERY_URL) gaps.length = 0;
 
     const raw: any[] = Array.isArray(data?.features) ? data.features : [];
     const dams: DamRecord[] = raw
@@ -120,6 +137,7 @@ export async function runDams(ctx: StudyContext): Promise<SourceResult> {
           yearCompleted: typeof a.YEAR_COMPLETED === 'number' ? a.YEAR_COMPLETED : null,
           conditionAssessment: a.CONDITION_ASSESSMENT || null,
           eapStatus: a.EAP_PREPARED || null,
+          purpose: a.PRIMARY_PURPOSE || null,
           state: a.STATE || null,
           county: a.COUNTYSTATE || null,
           nidId: a.NIDID || null,
@@ -156,6 +174,27 @@ export async function runDams(ctx: StudyContext): Promise<SourceResult> {
     const sigCount = dams.filter((d) => /significant/i.test(d.hazardClass || '')).length;
     const lowCount = dams.filter((d) => /low/i.test(d.hazardClass || '')).length;
     const nearest = dams[0] ?? null;
+
+    // EAP records among high-hazard dams (only where the NID record carries a value).
+    const highDams = dams.filter((d) => /high/i.test(d.hazardClass || ''));
+    const eapYes = (v: string | null) => /^y/i.test(String(v || ''));
+    const highEapKnown = highDams.filter((d) => d.eapStatus !== null && d.eapStatus !== '');
+    const highWithEap = highEapKnown.filter((d) => eapYes(d.eapStatus)).length;
+    const missingEapCount = highEapKnown.length ? highEapKnown.length - highWithEap : null;
+    const eapCompliancePct = highEapKnown.length ? round((highWithEap / highEapKnown.length) * 100, 0) : null;
+    const thisYear = new Date().getFullYear();
+    const ages = dams.map((d) => (d.yearCompleted && d.yearCompleted > 1800 ? thisYear - d.yearCompleted : null)).filter((x): x is number => x !== null);
+    const avgAgeYears = ages.length ? round(ages.reduce((a, b) => a + b, 0) / ages.length, 0) : null;
+    const purposeCounts: Record<string, number> = {};
+    for (const d of dams) {
+      if (!d.purpose) continue;
+      const key = String(d.purpose);
+      purposeCounts[key] = (purposeCounts[key] || 0) + 1;
+    }
+    const primaryPurposes = Object.entries(purposeCounts)
+      .map(([purpose, count]) => ({ purpose, count }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 5);
 
     // Build map layer
     const features: LayerFeature[] = dams.slice(0, MAX_DISPLAY).map((d) => ({
@@ -198,6 +237,11 @@ export async function runDams(ctx: StudyContext): Promise<SourceResult> {
         highCount,
         significantCount: sigCount,
         lowCount,
+        eapCompliancePct,
+        missingEapCount,
+        eapHighHazardCount: highEapKnown.length,
+        avgAgeYears,
+        primaryPurposes,
         nearestMi: nearest ? nearest.distanceMi : null,
         nearestName: nearest ? nearest.name : null,
         nearestHazard: nearest ? nearest.hazardClass : null,
@@ -211,6 +255,7 @@ export async function runDams(ctx: StudyContext): Promise<SourceResult> {
       message: `${dams.length} NID dam(s) within ${radiusMi} mi (${highCount} high-hazard, ${sigCount} significant); nearest ${nearest ? `${nearest.name} at ${nearest.distanceMi} mi` : '—'}.`,
       layers,
       facts,
+      gaps,
       urls,
       count: dams.length,
     };

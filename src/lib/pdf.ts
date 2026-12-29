@@ -797,6 +797,8 @@ export function buildStudyPdf(study: Study): jsPDF {
       ['Weakest dimension', weakest ? `${weakest.label} — ${weakest.score}/100` : '—'],
       ['Recommendation', recommendation],
       ['Highest-scoring threat', topThreat ? `${topThreat.threat} — ${riskScore(topThreat)} (${riskBand(riskScore(topThreat)).label})` : '—'],
+      ['Threat level (FEMA NRI)', f.verdict?.available ? `${f.verdict.score}/100 — ${f.verdict.band}` : '—'],
+      ['Primary hazard concern', f.verdict?.available && f.verdict.primaryConcerns?.[0] ? `${f.verdict.primaryConcerns[0].hazard} — ${f.verdict.primaryConcerns[0].rating}` : '—'],
     ],
     2,
   );
@@ -902,6 +904,8 @@ export function buildStudyPdf(study: Study): jsPDF {
     ['airport', 'Airport / airfield'],
     ['rail', 'Rail station'],
     ['dam', 'Dam (OSM)'],
+    ['farm', 'Farms & food production'],
+    ['wastewater', 'Wastewater plant'],
   ];
   if (osm) {
     h2('Resource and facility access (OpenStreetMap)');
@@ -909,14 +913,24 @@ export function buildStudyPdf(study: Study): jsPDF {
       ['Category', 'Nearest', 'Within 1 mi', 'Within 2 mi', 'Within 5 mi', `Total in ${study.outerMi} mi`],
       FAC.map(([key, label]) => [
         label,
-        f.osm?.nearestMi?.[key] != null ? fmtMi(f.osm.nearestMi[key]) : '—',
+        osm.nearestName?.[key] && osm.nearestMi?.[key] != null
+          ? `${osm.nearestName[key]} — ${fmtMi(osm.nearestMi[key])}`
+          : osm.nearestMi?.[key] != null
+            ? fmtMi(osm.nearestMi[key])
+            : '—',
         fmtNum(osm.bandCounts?.['1']?.[key] ?? 0),
         fmtNum(osm.bandCounts?.['2']?.[key] ?? 0),
         fmtNum(osm.bandCounts?.['5']?.[key] ?? 0),
         fmtNum(osm.counts?.[key] ?? 0),
       ]),
-      { columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } } },
+      { fontSize: 7.3, columnStyles: { 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' } } },
     );
+    if (osm.airports) {
+      const a = osm.airports;
+      note(
+        `Airfields in range: ${a.total} — ${a.commercialCount} regional / ${a.smallCount} small strips${a.nearestCommercial ? `; nearest regional ${a.nearestCommercial.name} (${fmtMi(a.nearestCommercial.distanceMi)})` : ''}${a.nearestSmall ? `; nearest strip ${a.nearestSmall.name} (${fmtMi(a.nearestSmall.distanceMi)})` : ''}.`,
+      );
+    }
     note(`Straight-line distances and counts within the ${study.outerMi}-mile outer ring. OSM coverage varies by area — verify critical facilities locally.`);
   } else {
     para('OpenStreetMap facility scan was not available for this run.');
@@ -981,23 +995,25 @@ export function buildStudyPdf(study: Study): jsPDF {
         gap: 1.6,
       });
       table(
-        ['Callsign', 'Frequency', 'Band', 'Mode', 'Tone', 'Distance', 'Bearing', 'City'],
+        ['Callsign', 'Frequency', 'Offset', 'Band', 'Mode', 'Tone', 'Use', 'Distance', 'Bearing', 'City'],
         ham.repeaters.slice(0, 10).map((r: any) => [
           r.callsign,
           r.frequencyMhz != null ? `${r.frequencyMhz} MHz` : '—',
+          r.offsetKhz != null ? `${r.offsetKhz > 0 ? '+' : ''}${Math.round((r.offsetKhz / 1000) * 1000) / 1000} MHz${r.offsetKhz === 0 ? ' (simplex)' : ''}` : '—',
           r.band || '—',
           r.mode || '—',
           r.tone || '—',
+          r.operational === true ? 'OPEN' : r.operational === false ? 'CLOSED' : '—',
           fmtMi(r.distanceMi),
           r.bearing || '—',
           r.city || '—',
         ]),
-        { fontSize: 7.4, columnStyles: { 5: { halign: 'right' } } },
+        { fontSize: 6.8, columnStyles: { 7: { halign: 'right' } } },
       );
       const bandSummary = Object.entries(ham.bands || {})
         .map(([b, n]) => `${b}: ${n}`)
         .join(' · ');
-      if (bandSummary) note(`Repeaters within ${ham.radiusMi} mi by band — ${bandSummary}. Operational status is self-reported (Hearham open repeater list).`);
+      if (bandSummary) note(`Repeaters within ${ham.radiusMi} mi by band — ${bandSummary}. Operational status is self-reported (${ham.source || 'Hearham open repeater list'}).`);
     }
     if (mil?.sites?.length) {
       para(`Military installations (${fmtNum(mil.totalCount)} within ${mil.radiusMi} mi)`, { size: 8.4, bold: true, gap: 1.6 });
@@ -1010,8 +1026,68 @@ export function buildStudyPdf(study: Study): jsPDF {
     }
   }
 
+  const gmrs = f.gmrs?.available ? f.gmrs : null;
+  if (gmrs) {
+    h2('GMRS repeaters (myGMRS public directory)');
+    tiles(
+      [
+        { label: 'GMRS repeaters in ring', value: fmtNum(gmrs.totalCount) },
+        { label: 'Online', value: fmtNum(gmrs.onlineCount) },
+        { label: 'Open systems', value: fmtNum(gmrs.openCount) },
+        { label: 'Nearest', value: gmrs.nearestMi != null ? `${gmrs.nearestName || '—'} · ${fmtMi(gmrs.nearestMi)}` : '—' },
+      ],
+      4,
+    );
+    if (gmrs.repeaters?.length) {
+      table(
+        ['Name', 'Town', 'Type', 'Status', 'Travel tone', 'Updated', 'Coverage', 'Distance', 'Bearing'],
+        gmrs.repeaters.slice(0, 10).map((r: any) => [
+          r.name,
+          [r.location, r.state].filter(Boolean).join(', ') || '—',
+          r.type || '—',
+          r.status || '—',
+          r.travel || '—',
+          r.modified ? String(r.modified).slice(0, 10) : '—',
+          r.radiusMi != null && r.radiusMi > 0 ? `${fmtNum(r.radiusMi)} mi` : '—',
+          fmtMi(r.distanceMi),
+          r.bearing || '—',
+        ]),
+        { fontSize: 6.9, columnStyles: { 6: { halign: 'right' }, 7: { halign: 'right' } } },
+      );
+      if (gmrs.totalCount > 10) {
+        note(`Showing the nearest 10 of ${fmtNum(gmrs.totalCount)}; the full list is available in the app (CSV download).`);
+      }
+    }
+    note(`Source: ${gmrs.source || 'myGMRS.com'}${gmrs.generated ? ` — snapshot dated ${gmrs.generated}` : ''}. ${gmrs.note || ''}`);
+  }
+
   // ───────────────────────────── chapter 03 ─────────────────────────────
   chapter('03', 'Threat assessment', 'Nineteen hazards scored on likelihood x impact, with the evidence and hazard datasets behind each score.');
+  if (f.verdict?.available) {
+    const v = f.verdict;
+    h2('Threat level and priority actions (FEMA NRI)');
+    tiles(
+      [
+        { label: 'Threat level', value: `${v.score}/100 — ${v.band}` },
+        { label: 'FEMA NRI overall', value: v.nriOverall || '—' },
+        {
+          label: 'Primary concern',
+          value: v.primaryConcerns?.[0] ? `${v.primaryConcerns[0].hazard} — ${v.primaryConcerns[0].rating}` : '—',
+        },
+        {
+          label: 'Lowest-rated hazard',
+          value: v.lowestConcerns?.[0] ? `${v.lowestConcerns[0].hazard} — ${v.lowestConcerns[0].rating}` : '—',
+        },
+      ],
+      4,
+    );
+    para(v.summary, { size: 8.6 });
+    if (v.prepareFirst?.length) {
+      para('Prepare for these first', { size: 8.6, bold: true, gap: 1.4 });
+      bullets(v.prepareFirst.map((a: any) => `${a.hazard}: ${a.action}`));
+    }
+    note(v.method);
+  }
   h2('Threat matrix summary');
   table(
     ['#', 'Threat', 'Category', 'L', 'I', 'Score', 'Band', 'Confidence'],
@@ -1202,6 +1278,17 @@ export function buildStudyPdf(study: Study): jsPDF {
       [
         ['Nearest dam', f.dams.nearestName ? `${f.dams.nearestName} (${f.dams.nearestHazard || '?'} hazard) — ${f.dams.nearestMi != null ? fmtMi(f.dams.nearestMi) : '—'}` : '—'],
         ['Search radius', `${f.dams.radiusMi} mi`],
+        [
+          'EAP on record (high-hazard)',
+          f.dams.eapCompliancePct != null
+            ? `${f.dams.eapCompliancePct}%${f.dams.missingEapCount != null ? ` · ${f.dams.missingEapCount} missing` : ''} of ${f.dams.eapHighHazardCount ?? '—'}`
+            : '—',
+        ],
+        ['Average dam age', f.dams.avgAgeYears != null ? `${f.dams.avgAgeYears} yrs` : '—'],
+        [
+          'Primary purposes',
+          f.dams.primaryPurposes?.length ? f.dams.primaryPurposes.map((p: any) => `${p.purpose} (${p.count})`).join(' · ') : '—',
+        ],
       ],
       2,
     );
@@ -1316,6 +1403,8 @@ export function buildStudyPdf(study: Study): jsPDF {
           { label: 'Est. arrival at 30 mph', value: pressure.nearestMajor ? `~${pressure.nearestMajor.etaHours} h` : '—' },
           { label: 'Highest pressure from', value: pressure.highestSector ? `${pressure.highestSector.sector} (${pressure.highestSector.sharePct}%)` : '—' },
           { label: 'Quietest approach', value: pressure.quietestApproach ? `${pressure.quietestApproach.sector} (${pressure.quietestApproach.sharePct}%)` : '—' },
+          { label: 'Within 2-hour drive', value: pressure.populationWithin2HourDrive != null ? fmtNum(pressure.populationWithin2HourDrive) : '—' },
+          { label: `Within ${pressure.radiusMi} mi`, value: pressure.populationWithinRadiusMi != null ? fmtNum(pressure.populationWithinRadiusMi) : '—' },
         ],
         4,
       );
@@ -1341,6 +1430,22 @@ export function buildStudyPdf(study: Study): jsPDF {
             `~${c.etaHours} h`,
           ]),
           { fontSize: 7.5, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'center' }, 4: { halign: 'right' }, 5: { halign: 'right' } } },
+        );
+      }
+      if (pressure.corridors?.length) {
+        para('Modelled exodus corridors (scenario estimate)', { size: 8.6, bold: true, gap: 1.6 });
+        table(
+          ['Source metro', 'Cluster pop', 'Heading', 'Approach from', 'Est. flow (20%)', 'Tier', 'ETA'],
+          pressure.corridors.map((c: any) => [
+            c.source,
+            fmtNum(c.clusterPopulation),
+            c.heading,
+            `${c.bearingFromSite} · ${fmtMi(c.distanceMi)}`,
+            fmtNum(c.estFlow),
+            c.tier,
+            `~${c.etaHours} h`,
+          ]),
+          { fontSize: 7.4, columnStyles: { 1: { halign: 'right' }, 4: { halign: 'right' }, 6: { halign: 'right' } } },
         );
       }
       if (pressure.sectors?.length) {
@@ -1425,6 +1530,29 @@ export function buildStudyPdf(study: Study): jsPDF {
       4,
     );
     note(`${c.source || 'Open-Meteo ERA5 archive'}. Period ${c.period || '—'} (${c.years ?? '—'} years), model elevation ${c.modelElevationM ?? '—'} m.`);
+    if (c.frost) {
+      para('Growing season and temperature extremes', { size: 8.8, bold: true, gap: 1.6 });
+      tiles(
+        [
+          { label: 'Last spring frost (median)', value: c.frost.lastSpring?.label || '—' },
+          { label: 'First fall frost (median)', value: c.frost.firstFall?.label || '—' },
+          { label: 'Growing days', value: c.frost.growingDays != null ? `${c.frost.growingDays} days` : '—' },
+          { label: 'Years analysed', value: String(c.frost.yearsUsed ?? '—') },
+          { label: 'Avg annual snowfall', value: c.snowfallAnnualIn != null ? `${c.snowfallAnnualIn} in` : '—' },
+          { label: 'Record high (period)', value: c.recordHighF != null ? `${c.recordHighF}°F` : '—' },
+          { label: 'Record low (period)', value: c.recordLowF != null ? `${c.recordLowF}°F` : '—' },
+        ],
+        4,
+      );
+      if (c.monthlyNormals?.length) {
+        table(
+          ['Month', 'Avg low (°F)', 'Avg high (°F)'],
+          c.monthlyNormals.map((m: any) => [m.month, m.avgLowF != null ? String(m.avgLowF) : '—', m.avgHighF != null ? String(m.avgHighF) : '—']),
+          { fontSize: 7.6, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } } },
+        );
+      }
+      note(c.frost.method || '');
+    }
   } else {
     para('Climate summary was not available for this location.');
   }
@@ -1441,10 +1569,20 @@ export function buildStudyPdf(study: Study): jsPDF {
         { label: 'Clear-sky irradiance', value: sol.annualClearSky != null ? `${fmtNum(sol.annualClearSky, 1)} ${sol.unit}` : '—' },
         { label: 'Avg annual extreme min', value: sol.annualMinTempF != null ? `${fmtNum(sol.annualMinTempF, 1)}°F` : '—' },
         { label: 'Freeze days (<= 32°F)', value: c ? `${c.freezeDays32PerYear} / yr` : '—' },
+        { label: 'Winter tilt adjustment', value: sol.winterTiltDeg != null ? `~${sol.winterTiltDeg}°` : '—' },
+        { label: 'December peak sun hours', value: sol.decemberPeakSunHours != null ? `${fmtNum(sol.decemberPeakSunHours, 1)} h/day` : '—' },
+        { label: '400 W panel, December (est.)', value: sol.panel400DecWh != null ? `~${fmtNum(sol.panel400DecWh)} Wh/day` : '—' },
         { label: 'Source', value: sol.source ? 'NASA POWER' : '—' },
       ],
       4,
     );
+    if (sol.daylight?.length) {
+      table(
+        ['Seasonal daylight (calculated)', 'Hours'],
+        sol.daylight.map((d: any) => [d.label, d.text || `${fmtNum(d.hours, 1)} h`]),
+        { fontSize: 7.6, columnStyles: { 1: { halign: 'right' } } },
+      );
+    }
     if (sol.monthly?.length) {
       table(
         ['Month', 'All-sky (kWh/m2/day)', 'Clear-sky (kWh/m2/day)'],
@@ -1502,8 +1640,43 @@ export function buildStudyPdf(study: Study): jsPDF {
         4,
       );
       note(
-        `ACS 5-year estimates aggregated over whole census tracts whose centroid falls in the ${comm.radiusMi ?? study.outerMi}-mile ring (tables B01001, B11001, B15003, B23025, B25077, B25064). Approximate.`,
+        `ACS 5-year estimates aggregated over whole census tracts whose centroid falls in the ${comm.radiusMi ?? study.outerMi}-mile ring (tables B01001, B11001, B11003, B15003, B23025, B28002, B25077, B25064). Approximate.`,
       );
+      if (comm.householdMix) {
+        para('Household mix (% of households)', { size: 8.6, bold: true, gap: 1.4 });
+        table(
+          ['Household type', 'Share'],
+          [
+            ['Couples with kids', pct(comm.householdMix.couplesWithKidsPct)],
+            ['Couples, no kids at home', pct(comm.householdMix.couplesNoKidsPct)],
+            ['Single parents', pct(comm.householdMix.singleParentsPct)],
+            ['Living alone', pct(comm.householdMix.livingAlonePct)],
+            ['Other households', pct(comm.householdMix.otherPct)],
+          ],
+          { fontSize: 7.8, columnStyles: { 1: { halign: 'right' } } },
+        );
+      }
+      if (comm.ageBrackets?.length) {
+        para('Age distribution (% of residents)', { size: 8.6, bold: true, gap: 1.4 });
+        table(
+          ['Age bracket', ...comm.ageBrackets.map((b: any) => b.label)],
+          [['Share', ...comm.ageBrackets.map((b: any) => pct(b.pct))]],
+          { fontSize: 7.4, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' }, 3: { halign: 'right' }, 4: { halign: 'right' }, 5: { halign: 'right' }, 6: { halign: 'right' }, 7: { halign: 'right' }, 8: { halign: 'right' }, 9: { halign: 'right' } } },
+        );
+      }
+      if (comm.broadbandPct != null) {
+        note(`Households with a broadband subscription: ${pct(comm.broadbandPct)} (ACS B28002).`);
+      }
+    }
+
+    if (pop.countyProfile?.industries?.length) {
+      h2(`Employment by industry — ${pop.countyProfile.name || 'county'}`);
+      table(
+        ['Industry', 'Workers', 'Share'],
+        pop.countyProfile.industries.map((x: any) => [x.label, fmtNum(x.count), pct(x.pct)]),
+        { fontSize: 7.6, columnStyles: { 1: { halign: 'right' }, 2: { halign: 'right' } } },
+      );
+      note(`${pop.countyProfile.source || 'Census ACS C24030'}. County-level; workers ${fmtNum(pop.countyProfile.totalWorkers)}.`);
     }
   } else {
     para('Census population data was not available for this location.');
@@ -1555,6 +1728,20 @@ export function buildStudyPdf(study: Study): jsPDF {
       ],
       4,
     );
+    if (tacA?.subscores?.length) {
+      para('Sub-assessments', { size: 8.6, bold: true, gap: 1.4 });
+      table(
+        ['Dimension', 'Score', 'Confidence', 'Priority', 'Summary'],
+        tacA.subscores.map((s: any) => [s.label, s.score != null ? `${s.score}/100` : '—', s.confidence, s.priority, s.summary]),
+        { fontSize: 7.2 },
+      );
+      const imps: string[] = [];
+      for (const s of tacA.subscores) {
+        if (!s.implications?.length) continue;
+        imps.push(`${s.label}: ${s.implications.join(' ')}`);
+      }
+      if (imps.length) bullets(imps);
+    }
     if (tacA?.considerations?.length) {
       para('Considerations', { size: 8.6, bold: true, gap: 1.4 });
       bullets(tacA.considerations);

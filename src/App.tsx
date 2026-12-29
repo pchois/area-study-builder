@@ -6,11 +6,36 @@ import ProgressPanel, { SourceLog, StatusSummary } from './components/ProgressPa
 import MapView from './components/MapView';
 import ThreatMatrix from './components/ThreatMatrix';
 import FactsGrid from './components/FactsGrid';
-import { runStudy } from './lib/runStudy';
+import { runStudy, retrySources, failedSourceIds } from './lib/runStudy';
 import { buildKmzBlob, buildMatrixCsv, studyFileBase } from './lib/kml';
 import { downloadBlob } from './lib/util';
 import { deleteStudy, loadLibrary, saveStudy, type SavedStudy } from './lib/storage';
 import { riskBand, riskScore } from './lib/scoring';
+
+function HamRadioIcon() {
+  return (
+    <svg className="hero-icon hero-icon-svg" width="46" height="38" viewBox="0 0 52 44" fill="none" aria-hidden="true">
+      {/* whip antenna */}
+      <path d="M10 14V4.2" stroke="#9fb6d4" strokeWidth="1.6" strokeLinecap="round" />
+      <circle cx="10" cy="3.2" r="1.7" fill="#9fb6d4" />
+      {/* transceiver body */}
+      <rect x="4" y="14" width="30" height="20" rx="3" fill="#16202c" stroke="#9fb6d4" strokeWidth="1.5" />
+      {/* frequency display */}
+      <rect x="7.5" y="17.5" width="16" height="8.5" rx="1.2" fill="#3aa0c9" />
+      <text x="15.5" y="23.8" textAnchor="middle" fontFamily="ui-monospace, Menlo, Consolas, monospace" fontSize="4.4" fill="#07131b">145.520</text>
+      {/* knobs */}
+      <circle cx="28.5" cy="19.5" r="2.3" fill="#0f1722" stroke="#9fb6d4" strokeWidth="1.2" />
+      <circle cx="28.5" cy="26.5" r="2.3" fill="#0f1722" stroke="#9fb6d4" strokeWidth="1.2" />
+      <path d="M28.5 17.4V19.5M28.5 24.4V26.5" stroke="#9fb6d4" strokeWidth="1" />
+      {/* speaker grille */}
+      <path d="M8.5 30.7H20" stroke="#5c7694" strokeWidth="1" strokeLinecap="round" />
+      {/* hand mic + coiled cord */}
+      <rect x="37" y="22" width="8" height="15" rx="2.4" fill="#16202c" stroke="#9fb6d4" strokeWidth="1.5" />
+      <path d="M39 25.6H43M39 27.9H43M39 30.2H43" stroke="#5c7694" strokeWidth="1" strokeLinecap="round" />
+      <path d="M34 29c-1 4 2 5.6 3 6" stroke="#9fb6d4" strokeWidth="1.2" strokeLinecap="round" />
+    </svg>
+  );
+}
 
 function EmptyState() {
   return (
@@ -18,8 +43,8 @@ function EmptyState() {
       <div className="card hero">
         <h2>Turn an address into a preparedness area study</h2>
         <p>
-          Enter an address or GPS coordinates and a study name. The app pulls free public data for the rings around it, scores a threat matrix, and gives
-          you two deliverables that work offline.
+          Enter an address or GPS coordinates and a study name. The app pulls free public data for the rings around it, scores a threat matrix, and
+          gives you deliverables that work offline.
         </p>
         <div className="hero-grid">
           <div className="hero-item">
@@ -39,6 +64,29 @@ function EmptyState() {
             </span>
           </div>
           <div className="hero-item">
+            <div className="hero-icon">📄</div>
+            <b>PDF report</b>
+            <span>
+              A print-ready, multi-chapter area study generated in the browser: executive overview, survival infrastructure, threat assessment, collapse
+              scenarios, climate &amp; food, community, tactical terrain and appendix.
+            </span>
+          </div>
+          <div className="hero-item">
+            <HamRadioIcon />
+            <b>Repeater lists (.csv)</b>
+            <span>
+              Amateur (Hearham) and GMRS (myGMRS) repeaters within your ring — call sign or name, frequency, tone, use/status, distance and bearing — each
+              paginated in the app with its own CSV download.
+            </span>
+          </div>
+          <div className="hero-item">
+            <div className="hero-icon">🧾</div>
+            <b>Study data (.json)</b>
+            <span>
+              The complete study — facts, map layers, sources and the threat matrix — as a single JSON file for backup, sharing or reuse.
+            </span>
+          </div>
+          <div className="hero-item">
             <div className="hero-icon">🗂️</div>
             <b>Named study library</b>
             <span>Every run is saved in this browser under its study name, so you can reopen, compare, re-export or delete it later.</span>
@@ -46,16 +94,16 @@ function EmptyState() {
         </div>
         <p className="hint">
           No paid APIs or keys: OpenStreetMap · US Census / Census Reporter · FEMA (NFHL, OpenFEMA, NRI) · USGS · National Weather Service · Open-Meteo · NIFC
-          WFIGS · NASA POWER · EPA (TRI/RMP, radon) · USACE NID · CDC · Wikidata · Hearham · HIFLD. Full coverage is US-centric; other countries use the global fallback layers.
+          WFIGS · NASA POWER · EPA (TRI/RMP, radon) · USACE NID · CDC · Wikidata · Hearham · myGMRS · HIFLD. Full coverage is US-centric; other countries use the global fallback layers.
         </p>
       </div>
       <div className="card">
         <h2>How a run works</h2>
         <ol className="steps">
           <li><b>Resolve</b> the address or coordinates to a point with county/state context.</li>
-          <li><b>Gather</b> 12 free datasets in parallel inside your largest ring (1–30 mi).</li>
-          <li><b>Score</b> 19 threat rows from the retrieved facts, plus a derived preparedness score, population-pressure model and tactical terrain assessment.</li>
-          <li><b>Export</b> the KMZ for Google Earth and the threat-matrix CSV, or keep the study in the library.</li>
+          <li><b>Gather</b> 17 free datasets in parallel inside your largest ring (1–30 mi).</li>
+          <li><b>Score</b> 19 threat rows from the retrieved facts, plus a derived preparedness score, threat verdict, population-pressure corridors, growing-season calendar and tactical terrain sub-assessments.</li>
+          <li><b>Export</b> the KMZ for Google Earth, the threat-matrix CSV, the PDF report, the JSON, or either repeater list as CSV — or keep the study in the library.</li>
         </ol>
         <p className="hint">Expect 15–40 seconds per run. A run only depends on public endpoints being reachable; failed sources are listed instead of silently skipped.</p>
       </div>
@@ -73,12 +121,15 @@ export default function App() {
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
   const [dirty, setDirty] = useState(false);
   const [busyExport, setBusyExport] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState(false);
+  const [retryMsg, setRetryMsg] = useState<string | null>(null);
 
   const handleRun = useCallback(async (payload: RunPayload) => {
     const name = payload.name || `Area Study — ${payload.inputLabel.replace(/\s+/g, ' ').slice(0, 52)}`;
     setRunning(true);
     setError(null);
     setSaveMsg(null);
+    setRetryMsg(null);
     setStudy(null);
     setStatuses([]);
     setPhase('geocode');
@@ -121,6 +172,43 @@ export default function App() {
     setDirty(true);
     setSaveMsg(null);
   }, []);
+
+  const handleRetry = useCallback(
+    async (ids?: string[]) => {
+      const current = study;
+      if (!current || retrying) return;
+      setRetrying(true);
+      setError(null);
+      setRetryMsg(null);
+      setSaveMsg(null);
+      try {
+        const updated = await retrySources(current, {
+          ids,
+          onProgress: (st) => {
+            setStatuses(st);
+            setStudy((prev) => (prev && prev.id === current.id ? { ...prev, sources: st } : prev));
+          },
+        });
+        setStudy(updated);
+        setStatuses(updated.sources);
+        setDirty(false);
+        const saved = saveStudy(updated);
+        setLibrary(loadLibrary());
+        const remaining = failedSourceIds(updated).length;
+        setRetryMsg(
+          remaining === 0
+            ? 'Retry complete — all data sources succeeded.'
+            : `Retry complete — ${remaining} source(s) still failed or incomplete.`,
+        );
+        if (!saved.ok) setSaveMsg(saved.error || 'Retried study could not be saved to the library — export it to keep it.');
+      } catch (err: any) {
+        setError(`Retry failed: ${err?.message || err}`);
+      } finally {
+        setRetrying(false);
+      }
+    },
+    [study, retrying],
+  );
 
   const handleSave = useCallback(() => {
     if (!study) return;
@@ -224,7 +312,7 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <h1>Area Study Builder</h1>
-        <span className="tag">Preparedness area studies from free public data · Google Earth KMZ + threat-matrix CSV</span>
+        <span className="tag">Preparedness area studies from free public data · Google Earth KMZ · threat-matrix CSV · PDF report · JSON · HAM &amp; GMRS repeater CSVs</span>
       </header>
 
       <div className="layout">
@@ -242,7 +330,7 @@ export default function App() {
           />
           <div className="hint tiny">
             Sources: OpenStreetMap · US Census / Census Reporter · FEMA NFHL, OpenFEMA &amp; NRI · USGS · NWS · Open-Meteo · NIFC WFIGS · NASA POWER · EPA
-            FRS (TRI/RMP) &amp; radon zones · USACE NID · CDC · Wikidata · Hearham · HIFLD. No API keys, no paid services.
+            FRS (TRI/RMP) &amp; radon zones · USACE NID · CDC · Wikidata · Hearham · myGMRS · HIFLD. No API keys, no paid services.
           </div>
         </aside>
 
@@ -310,6 +398,24 @@ export default function App() {
                   )}
                 </div>
 
+                {study.sources.some((s) => s.status === 'error' || s.status === 'partial') && (
+                  <div className="notice retry-notice">
+                    <span>
+                      {study.sources.filter((s) => s.status === 'error' || s.status === 'partial').length} data source(s) failed or incomplete:{' '}
+                      {study.sources
+                        .filter((s) => s.status === 'error' || s.status === 'partial')
+                        .map((s) => s.label.split(' (')[0])
+                        .join(', ')}
+                      .
+                    </span>
+                    <button type="button" className="btn small" onClick={() => handleRetry()} disabled={retrying || running}>
+                      {retrying ? 'Retrying…' : 'Retry failed sources'}
+                    </button>
+                  </div>
+                )}
+
+                {retryMsg && <div className="notice">{retryMsg}</div>}
+
                 {saveMsg && <div className="notice">{saveMsg}</div>}
               </div>
 
@@ -319,13 +425,13 @@ export default function App() {
                   <span className="summary-hint">click to expand</span>
                 </summary>
                 <div className="sources-body">
-                  <SourceLog statuses={study.sources} />
+                  <SourceLog statuses={study.sources} onRetry={(id) => handleRetry([id])} retrying={retrying} />
                 </div>
               </details>
 
               <MapView key={study.id} study={study} />
 
-              <FactsGrid study={study} />
+              <FactsGrid key={study.id} study={study} />
 
               <ThreatMatrix matrix={study.matrix} onChange={handleMatrixChange} />
 

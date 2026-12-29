@@ -1,0 +1,193 @@
+import type { Layer, LayerFeature, SourceResult, StudyContext } from '../../types';
+import { COMPONENTS } from '../components';
+import { fetchJson, pad2, round } from '../util';
+
+/**
+ * Weather & climate:
+ *  - NWS API (api.weather.gov): forecast office and active watches/warnings/advisories
+ *  - Open-Meteo ERA5 archive: 10-year climate summary (free, no key, global)
+ */
+const NWS_POINTS = 'https://api.weather.gov/points';
+const NWS_ALERTS = 'https://api.weather.gov/alerts/active';
+const ARCHIVE_URL = 'https://archive-api.open-meteo.com/v1/archive';
+
+function mean(arr: (number | null)[]): number | null {
+  const v = arr.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+  if (!v.length) return null;
+  return v.reduce((a, b) => a + b, 0) / v.length;
+}
+
+export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
+  const { location, isUS } = ctx;
+  const urls = [NWS_POINTS, NWS_ALERTS, ARCHIVE_URL];
+  const gaps: string[] = [];
+  const layers: Layer[] = [];
+  const facts: Record<string, any> = {};
+  let nwsOk = false;
+  let alertsOk = false;
+  let climateOk = false;
+
+  // 1) Active NWS alerts + forecast office (US only).
+  if (isUS) {
+    try {
+      const pt = await fetchJson<any>(`${NWS_POINTS}/${location.lat.toFixed(4)},${location.lon.toFixed(4)}`, { timeoutMs: 25000 });
+      const props = pt?.properties || {};
+      facts.nws = {
+        forecastOffice: props.forecastOffice || null,
+        officeId: props.gridId || props.cwa || null,
+        city: props.relativeLocation?.properties?.city || null,
+        state: props.relativeLocation?.properties?.state || null,
+        timeZone: props.timeZone || null,
+        radarStation: props.radarStation || null,
+        forecastUrl: props.forecast || null,
+      };
+      nwsOk = true;
+    } catch (err: any) {
+      gaps.push(`NWS point metadata lookup failed (${err?.message || err}).`);
+    }
+
+    try {
+      const al = await fetchJson<any>(
+        `${NWS_ALERTS}?point=${location.lat.toFixed(4)},${location.lon.toFixed(4)}`,
+        { timeoutMs: 25000 },
+      );
+      const feats: any[] = Array.isArray(al?.features) ? al.features : [];
+      alertsOk = true;
+      facts.alerts = feats.map((f) => ({
+        event: f.properties?.event || 'Alert',
+        severity: f.properties?.severity || null,
+        urgency: f.properties?.urgency || null,
+        certainty: f.properties?.certainty || null,
+        headline: f.properties?.headline || f.properties?.event || '',
+        area: f.properties?.areaDesc || '',
+        onset: f.properties?.onset || f.properties?.effective || null,
+        ends: f.properties?.ends || f.properties?.expires || null,
+        sender: f.properties?.senderName || null,
+      }));
+
+      const alertFeatures: LayerFeature[] = [];
+      for (const f of feats) {
+        const g = f.geometry;
+        if (!g) continue;
+        const geom = g.type === 'GeometryCollection' ? g.geometries?.find((x: any) => x.type === 'Polygon' || x.type === 'MultiPolygon') : g;
+        if (!geom || (geom.type !== 'Polygon' && geom.type !== 'MultiPolygon')) continue;
+        alertFeatures.push({
+          type: 'Feature',
+          geometry: geom,
+          properties: {
+            kind: 'NWS alert',
+            name: f.properties?.event || 'Alert',
+            severity: f.properties?.severity || undefined,
+            urgency: f.properties?.urgency || undefined,
+            headline: f.properties?.headline || undefined,
+            ends: f.properties?.ends || f.properties?.expires || undefined,
+          },
+        });
+      }
+      if (alertFeatures.length) {
+        layers.push({
+          id: 'nws-alerts',
+          label: 'Active NWS watches / warnings / advisories',
+          component: 'hazards',
+          color: '#ff5a36',
+          icon: 'danger',
+          features: alertFeatures,
+          total: alertFeatures.length,
+          shown: alertFeatures.length,
+          geometryKind: 'polygon',
+          description: 'Active National Weather Service alert polygons covering or near the study area.',
+        });
+      }
+    } catch (err: any) {
+      gaps.push(`NWS active alerts lookup failed (${err?.message || err}).`);
+    }
+  } else {
+    gaps.push('NWS alerts and forecast-office data are US-only; only the global climate summary was retrieved.');
+  }
+
+  // 2) Global climate summary — Open-Meteo archive, last 10 full calendar years.
+  try {
+    const now = new Date();
+    const startYear = now.getFullYear() - 10;
+    const endYear = now.getFullYear() - 1;
+    const qs = new URLSearchParams({
+      latitude: String(location.lat),
+      longitude: String(location.lon),
+      start_date: `${startYear}-01-01`,
+      end_date: `${endYear}-12-31`,
+      daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum,wind_gusts_10m_max',
+      timezone: 'auto',
+      temperature_unit: 'fahrenheit',
+      precipitation_unit: 'inch',
+      wind_speed_unit: 'mph',
+    });
+    const d = await fetchJson<any>(`${ARCHIVE_URL}?${qs}`, { timeoutMs: 45000 });
+    const daily = d?.daily || {};
+    const tmax: (number | null)[] = daily.temperature_2m_max || [];
+    const tmin: (number | null)[] = daily.temperature_2m_min || [];
+    const precip: (number | null)[] = daily.precipitation_sum || [];
+    const gust: (number | null)[] = daily.wind_gusts_10m_max || [];
+    const years = Math.max(1, endYear - startYear + 1);
+
+    const avgHigh = mean(tmax);
+    const avgLow = mean(tmin);
+    const meanTemp = avgHigh !== null && avgLow !== null ? (avgHigh + avgLow) / 2 : null;
+    const precipVals = precip.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+    const annualPrecip = precipVals.length ? precipVals.reduce((a, b) => a + b, 0) / years : null;
+    const gustVals = gust.filter((x): x is number => typeof x === 'number' && Number.isFinite(x));
+
+    const hotDays = tmax.filter((x) => typeof x === 'number' && x >= 95).length / years;
+    const freezeDays = tmin.filter((x) => typeof x === 'number' && x <= 32).length / years;
+    const hardFreezeDays = tmin.filter((x) => typeof x === 'number' && x <= 10).length / years;
+    const heavyPrecipDays = precipVals.filter((x) => x >= 1).length / years;
+    const lowPrecipDays = precipVals.filter((x) => x >= 0.01).length / years;
+
+    if (tmax.length && tmin.length) {
+      climateOk = true;
+      facts.climate = {
+        period: `${startYear}–${endYear}`,
+        years,
+        avgAnnualHighF: avgHigh !== null ? round(avgHigh, 1) : null,
+        avgAnnualLowF: avgLow !== null ? round(avgLow, 1) : null,
+        meanTempF: meanTemp !== null ? round(meanTemp, 1) : null,
+        avgAnnualPrecipIn: annualPrecip !== null ? round(annualPrecip, 1) : null,
+        hotDays95PerYear: round(hotDays, 1),
+        freezeDays32PerYear: round(freezeDays, 1),
+        hardFreezeDays10PerYear: round(hardFreezeDays, 1),
+        heavyPrecipDays1inPerYear: round(heavyPrecipDays, 1),
+        precipDaysPerYear: round(lowPrecipDays, 0),
+        meanAnnualMaxGustMph: gustVals.length ? round(gustVals.reduce((a, b) => a + b, 0) / gustVals.length, 1) : null,
+        maxGustMph: gustVals.length ? round(Math.max(...gustVals), 1) : null,
+        source: 'Open-Meteo ERA5 archive (daily reanalysis)',
+      };
+    }
+    if (d?.elevation !== undefined) {
+      facts.climate = { ...(facts.climate || {}), modelElevationM: d.elevation };
+    }
+  } catch (err: any) {
+    gaps.push(`Open-Meteo climate archive lookup failed (${err?.message || err}).`);
+  }
+
+  if (!climateOk && !nwsOk && !alertsOk) {
+    return { status: 'error', message: 'Weather and climate services were unavailable.', gaps, urls };
+  }
+  if (!climateOk) gaps.push('10-year climate summary could not be computed; heat/cold scores fall back to declaration history.');
+
+  const summary: string[] = [];
+  if (facts.nws) summary.push(`NWS office ${facts.nws.officeId || '?'}`);
+  if (alertsOk) summary.push(`${facts.alerts?.length ?? 0} active alert(s)`);
+  if (climateOk) {
+    const c = facts.climate;
+    summary.push(`10-yr avg high ${c.avgAnnualHighF}°F / low ${c.avgAnnualLowF}°F, ${c.avgAnnualPrecipIn} in/yr, ${c.hotDays95PerYear} days ≥95°F, ${c.freezeDays32PerYear} days ≤32°F`);
+  }
+
+  return {
+    status: climateOk && (nwsOk || !isUS) ? 'ok' : 'partial',
+    message: summary.join('; ') + '.',
+    layers,
+    facts,
+    gaps,
+    urls,
+    count: facts.alerts?.length,
+  };
+}

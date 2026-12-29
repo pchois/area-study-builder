@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import maplibregl from 'maplibre-gl';
-import type { Layer, Study } from '../types';
+import type { Layer, RouteOverlay, Study } from '../types';
 import { COMPONENT_LIST } from '../lib/components';
 import { escapeHtml } from '../lib/util';
 
 interface Props {
   study: Study;
+  routeOverlay?: RouteOverlay[];
 }
 
 const ALWAYS_ON = ['flood-sfha', 'active-fires', 'nws-alerts', 'earthquakes', 'elevation-samples'];
@@ -82,7 +83,7 @@ function popupHtml(props: Record<string, any>): string {
   return `<div class="popup"><div class="popup-title">${escapeHtml(title)}</div><table>${rows}</table></div>`;
 }
 
-export default function MapView({ study }: Props) {
+export default function MapView({ study, routeOverlay }: Props) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<maplibregl.Map | null>(null);
   const clickIdsRef = useRef<string[]>([]);
@@ -93,12 +94,22 @@ export default function MapView({ study }: Props) {
   const { lat, lon } = study.location;
   // Census-tract points are not part of the map data (kept only as study facts).
   const layers = useMemo(() => study.layers.filter((l) => l.id !== 'census-tracts'), [study.layers]);
+  const overlayKey = useMemo(() => (routeOverlay || []).map((r) => r.id).join('|'), [routeOverlay]);
 
   // Create the map once per study (parent remounts via key={study.id}).
   useEffect(() => {
-    if (!containerRef.current) return;
+    const host = containerRef.current;
+    if (!host) return;
+    // MapLibre 5's map.remove() calls container.remove(), deleting the node it was given.
+    // Hand it a private child div so React keeps ownership of its own DOM and can unmount
+    // the card cleanly when another study is opened.
+    const inner = document.createElement('div');
+    inner.className = 'maplibregl-host';
+    inner.style.width = '100%';
+    inner.style.height = '100%';
+    host.appendChild(inner);
     const map = new maplibregl.Map({
-      container: containerRef.current,
+      container: inner,
       style: {
         version: 8,
         sources: {
@@ -135,6 +146,7 @@ export default function MapView({ study }: Props) {
     mapRef.current = map;
     return () => {
       map.remove();
+      inner.remove();
       mapRef.current = null;
       fittedRef.current = false;
     };
@@ -256,6 +268,58 @@ export default function MapView({ study }: Props) {
         clickIds.push(cid);
       }
     }
+
+    // Planned travel / evacuation routes (drawn above the study layers).
+    if (routeOverlay && routeOverlay.length) {
+      map.addSource('as-src-route-overlay', {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: routeOverlay.map((r) => ({
+            type: 'Feature',
+            geometry: { type: 'LineString', coordinates: r.coords },
+            properties: { name: r.label, color: r.color },
+          })),
+        } as any,
+      });
+      map.addLayer({
+        id: 'as-route-case',
+        type: 'line',
+        source: 'as-src-route-overlay',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': '#0b0f14', 'line-width': 8, 'line-opacity': 0.8 },
+      });
+      map.addLayer({
+        id: 'as-route-line',
+        type: 'line',
+        source: 'as-src-route-overlay',
+        layout: { 'line-join': 'round', 'line-cap': 'round' },
+        paint: { 'line-color': ['get', 'color'] as any, 'line-width': 4.5, 'line-opacity': 0.95 },
+      });
+      map.addSource('as-src-route-ends', {
+        type: 'geojson',
+        data: {
+          type: 'FeatureCollection',
+          features: routeOverlay.flatMap((r) => [
+            { type: 'Feature', geometry: { type: 'Point', coordinates: r.coords[0] }, properties: { color: r.color } },
+            { type: 'Feature', geometry: { type: 'Point', coordinates: r.coords[r.coords.length - 1] }, properties: { color: r.color } },
+          ]),
+        } as any,
+      });
+      map.addLayer({
+        id: 'as-route-ends',
+        type: 'circle',
+        source: 'as-src-route-ends',
+        paint: {
+          'circle-radius': 5,
+          'circle-color': ['get', 'color'] as any,
+          'circle-stroke-color': '#0b0f14',
+          'circle-stroke-width': 1.6,
+        },
+      });
+      clickIds.push('as-route-line');
+    }
+
     clickIdsRef.current = clickIds;
 
     if (!fittedRef.current) {
@@ -271,7 +335,34 @@ export default function MapView({ study }: Props) {
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [study, visible, ready, lat, lon]);
+  }, [study, visible, ready, lat, lon, overlayKey]);
+
+  // Fit the map to the selected routes whenever the selection changes.
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !ready || !routeOverlay || !routeOverlay.length) return;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const r of routeOverlay) {
+      for (const [x, y] of r.coords) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+    if (![minX, minY, maxX, maxY].every(Number.isFinite)) return;
+    map.fitBounds(
+      [
+        [minX, minY],
+        [maxX, maxY],
+      ],
+      { padding: 40, duration: 350, maxZoom: 12 },
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [overlayKey, ready]);
 
   const setAll = (value: boolean) => {
     const next: Record<string, boolean> = {};

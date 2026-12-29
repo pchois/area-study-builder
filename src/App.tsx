@@ -1,12 +1,14 @@
 import { useCallback, useMemo, useState } from 'react';
-import type { SourceStatus, Study, ThreatRow } from './types';
+import type { RouteOverlay, RoutesState, SourceStatus, Study, ThreatRow } from './types';
 import StudyForm, { type RunPayload } from './components/StudyForm';
 import LibraryList from './components/LibraryList';
 import ProgressPanel, { SourceLog, StatusSummary } from './components/ProgressPanel';
 import MapView from './components/MapView';
 import ThreatMatrix from './components/ThreatMatrix';
 import FactsGrid from './components/FactsGrid';
+import RoutesPanel from './components/RoutesPanel';
 import { runStudy, retrySources, failedSourceIds } from './lib/runStudy';
+import { DEFAULT_ROUTE_OPTIONS } from './lib/routes/engine';
 import { buildKmzBlob, buildMatrixCsv, studyFileBase } from './lib/kml';
 import { downloadBlob } from './lib/util';
 import { deleteStudy, loadLibrary, saveStudy, type SavedStudy } from './lib/storage';
@@ -123,6 +125,7 @@ export default function App() {
   const [busyExport, setBusyExport] = useState<string | null>(null);
   const [retrying, setRetrying] = useState(false);
   const [retryMsg, setRetryMsg] = useState<string | null>(null);
+  const [routeOverlay, setRouteOverlay] = useState<RouteOverlay[]>([]);
 
   const handleRun = useCallback(async (payload: RunPayload) => {
     const name = payload.name || `Area Study — ${payload.inputLabel.replace(/\s+/g, ' ').slice(0, 52)}`;
@@ -132,6 +135,7 @@ export default function App() {
     setRetryMsg(null);
     setStudy(null);
     setStatuses([]);
+    setRouteOverlay([]);
     setPhase('geocode');
     try {
       const result = await runStudy({
@@ -169,6 +173,16 @@ export default function App() {
 
   const handleMatrixChange = useCallback((next: ThreatRow[]) => {
     setStudy((s) => (s ? { ...s, matrix: next } : s));
+    setDirty(true);
+    setSaveMsg(null);
+  }, []);
+
+  const handleRoutesChange = useCallback((updater: (prev: RoutesState) => RoutesState) => {
+    setStudy((s) => {
+      if (!s) return s;
+      const prev = s.routes ?? { options: DEFAULT_ROUTE_OPTIONS, destinations: [] };
+      return { ...s, routes: updater(prev) };
+    });
     setDirty(true);
     setSaveMsg(null);
   }, []);
@@ -222,6 +236,7 @@ export default function App() {
   const handleLoad = useCallback((item: SavedStudy) => {
     setStudy(item.study);
     setStatuses(item.study.sources || []);
+    setRouteOverlay([]);
     setPhase('done');
     setDirty(false);
     setError(null);
@@ -429,9 +444,11 @@ export default function App() {
                 </div>
               </details>
 
-              <MapView key={study.id} study={study} />
+              <MapView key={`map-${study.id}`} study={study} routeOverlay={routeOverlay} />
 
-              <FactsGrid key={study.id} study={study} />
+              <RoutesPanel key={`routes-${study.id}`} study={study} onChange={handleRoutesChange} onPreview={setRouteOverlay} />
+
+              <FactsGrid key={`facts-${study.id}`} study={study} />
 
               <ThreatMatrix matrix={study.matrix} onChange={handleMatrixChange} />
 

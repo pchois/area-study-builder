@@ -435,6 +435,17 @@ export async function geocode(input: GeocodeInput): Promise<StudyLocation> {
   );
 }
 
+/** Free-form place lookup (e.g. "Orlando, FL") — used for route destinations. */
+export async function geocodePlace(query: string): Promise<StudyLocation | null> {
+  const rows = await nominatimSearch({ q: query });
+  if (!rows.length) return null;
+  const x = rows[0];
+  const lat = Number(x.lat);
+  const lon = Number(x.lon);
+  if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+  return buildLocation(query, lat, lon, x.display_name || query, x.address || {}, 'Nominatim (OpenStreetMap) place match');
+}
+
 /** Look up county FIPS (5 digits) via Census TIGERweb. US only; returns undefined on failure. */
 export async function lookupCountyFips(lat: number, lon: number): Promise<string | undefined> {
   try {

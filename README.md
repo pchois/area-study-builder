@@ -127,6 +127,30 @@ Point layers are capped to the nearest N features per category (e.g. 300–400; 
 
 ---
 
+## Travel & evacuation routes
+
+After a study is open, the **Travel & evacuation routes** panel plans routes from the study centre to one or more destinations (street address, `City, ST`, or `lat, lon`).
+
+- **Destinations** — add as many as you like (relative's home, rally point, shelter…). Each is planned independently and drawn on the study map in its own colour; the map zooms to the selected route.
+- **Modes** — Car, Motorcycle, Bicycle and On foot, each toggled independently. Car and motorcycle use **Avoid highways** (on by default) via Valhalla costing (`use_highways: 0`, `use_tolls: 0`).
+- **Cross-country (no roads) option** — on by default for Motorcycle, Bicycle and On foot: a **cross-country path** from the study centre to the destination, listed as `direct` alongside the road options. It **avoids large water bodies**: a water mask is derived from the OpenTopoMap hydrography fill (tiles covering the route bbox, `#a3dde8`), water cells are blocked (with a shore-adjacency cost), and an **A\*** search finds the shortest land path; the result is Chaikin-smoothed and RDP-simplified. The search box starts at ±max(2 mi, 20% of the distance) and is retried at ±max(4.5 mi, 45%) and ±max(8 mi, 80%) when no land path exists in the smaller window (detours around a bay often need the room). If the mask can't be built or no land path is found at all, it falls back to the straight line and says so ("Water check unavailable — the straight line may cross water"). When it detours, the route shows a note like *"Routed around large water (+12.9 mi vs the straight line)"*. It carries compass **waypoints every 1 mi** (distance, bearing, heading, lat/lon along the path), a terrain-adjusted ETA (foot: Naismith 3 mph + 30 min/1,000 ft; bicycle off-road 9 mph + 36 min/1,000 ft; motorcycle off-road 20 mph + 15 min/1,000 ft), elevation profile, hazard evaluation and a −10 score penalty for ignoring fences/cliffs/private land. GPX tracks are named `… (direct)` and include the waypoints as `<wpt>` entries. Narrow creeks, canals and rivers aren't in the mask — a river mouth on the mask blocks the crossing, so the path may take a wider detour (e.g. around a bay via the city) where a bridge exists in reality; use it with the topo sheet.
+- **Alternatives** — the primary route per mode comes from **FOSSGIS Valhalla** (`valhalla1.openstreetmap.de`, no key) and up to two alternatives from **FOSSGIS OSRM** (`routing.openstreetmap.de`). Every alternative gets the same evaluation:
+  - distance, ETA, elevation gain/loss, max grade and terrain label (**Valhalla `/height`** — one request per route, up to ~600 points; Open-Meteo Elevation as fallback — its free tier allows 600 calls/min, 5,000/hour, 10,000/day per IP), sampled every ~0.5 mi;
+  - highway exposure — share of the route within 30 m of OSM `motorway`/`trunk` ways, fetched once per route bbox from **Overpass**;
+  - hazards from the study's own layers: FEMA SFHA zones crossed (flood polygons), NWS alert polygons crossed, high-hazard NID dams and EPA TRI/RMP facilities within 0.5 mi, active wildfires within 5 mi, bridge chokepoints; routes leaving the study ring are flagged;
+  - a transparent 0–100 **suitability score** with the reasons listed (highway exposure, hazards, extra distance/time vs the best option in that mode). Alternatives are ranked A/B/C per mode.
+- **Persistence** — routes live in `study.routes` (saved in the library / JSON export once you press Save changes). They are not added to the study KMZ.
+- **Separate downloads**:
+  - **GPX 1.1** per destination — one `<trk>` per mode/option, named `Car A — 33.4 mi · 63 min · score 68`. The phone format: opens offline in OsmAnd, Organic Maps, Gaia GPS, Locus Map, Garmin.
+  - **PDF route card** per destination — options table, hazards, turn-by-turn steps for the best option of each mode, disclaimers.
+  - **KML** per destination — for Google Earth / Google My Maps.
+  - **Topo sheet (PDF)** for the selected route — **OpenTopoMap** tiles (contours + hillshade, CC-BY-SA, CORS-enabled, highest zoom whose tile grid fits 36 tiles) stitched in a canvas with the route line, waypoint dots, start/end markers, scale bar, north arrow, elevation profile and a compass-waypoint table (direct) or key directions (road routes). One page, ~1–2 MB.
+  - **Find USGS topo sheets** — lists the public-domain **USGS US Topo 7.5-minute GeoPDF quads** covering the route bbox via the **USGS TNM Access API** (CORS-enabled), with thumbnail, date, size and direct download link (open offline in Avenza Maps).
+  - **Download all routes (.zip)** — GPX + KML per destination, the best route's topo sheet, a combined PDF and a README explaining how to open the files on a phone.
+- **Limits** — ETAs are estimates without live traffic, road closures or checkpoints; hazards are only evaluated where the study data covers; public routing servers are fair-use (plan on demand). The cross-country option is a bearing reference, not a navigable path. The build CSP allowlists `valhalla1.openstreetmap.de`, `routing.openstreetmap.de`, `api.open-meteo.com`, `overpass-api.de`, `tnmaccess.nationalmap.gov` (connect) and the OpenTopoMap tile hosts + USGS preview bucket (images) in `vite.config.ts`.
+
+---
+
 ## Project layout
 
 ```
@@ -143,8 +167,9 @@ area-study-builder/
    │  ├─ StudyForm.tsx            # name, address/coords, rings
    │  ├─ LibraryList.tsx          # saved named studies, search, exports
    │  ├─ ProgressPanel.tsx        # run progress + source log
-   │  ├─ MapView.tsx              # MapLibre preview, layer toggles, popups
+   │  ├─ MapView.tsx              # MapLibre preview, layer toggles, popups, route overlay
    │  ├─ FactsGrid.tsx            # facts cards
+   │  ├─ RoutesPanel.tsx          # travel & evacuation route planner (destinations, modes, exports)
    │  └─ ThreatMatrix.tsx         # editable scored matrix
    └─ lib/
       ├─ runStudy.ts              # orchestrator (geocode → 17 sources → derived products → scoring)
@@ -158,6 +183,8 @@ area-study-builder/
       ├─ storage.ts               # localStorage library (with reduced-copy fallback)
       ├─ components.ts / util.ts
       ├─ data/                    # embedded EPA radon zones, CDC Lyme rates
+      ├─ routes/                  # valhalla, osrm, direct (cross-country), engine, elevation, hazards,
+      │                           # highway, score, gpx, kmlRoutes, pdfRoutes, topoSheet, usgsTopo, zipRoutes
       └─ sources/                 # overpass, population, flood, seismic, terrain, weather, fema, fires,
                                   # nri, epa, dams, solar, envhealth, assets, pressure, tactical
 ```

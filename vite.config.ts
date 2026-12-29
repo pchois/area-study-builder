@@ -25,7 +25,7 @@ const CSP = [
   "default-src 'self'",
   "script-src 'self' https://geocoding.geo.census.gov",
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data: blob: https://tile.openstreetmap.org",
+  "img-src 'self' data: blob: https://tile.openstreetmap.org https://a.tile.opentopomap.org https://b.tile.opentopomap.org https://c.tile.opentopomap.org https://prd-tnm.s3.amazonaws.com",
   "font-src 'self' data:",
   [
     "connect-src 'self'",
@@ -50,6 +50,13 @@ const CSP = [
     'https://geospatial.sec.usace.army.mil',
     'https://hearham.com',
     'https://imagery.pasda.psu.edu',
+    // Routing + elevation for the travel/evacuation route planner
+    'https://valhalla1.openstreetmap.de',
+    'https://routing.openstreetmap.de',
+    'https://api.open-meteo.com',
+    'https://overpass-api.de',
+    // Topographic map sheets (USGS US Topo quad lookup)
+    'https://tnmaccess.nationalmap.gov',
   ].join(' '),
   "worker-src 'self' blob:",
   "child-src 'self' blob:",

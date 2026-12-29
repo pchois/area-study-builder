@@ -112,9 +112,100 @@ export interface Study {
   sources: SourceStatus[];
   /** Per-source bookkeeping so a failed source can be retried without re-running everything. */
   sourceMeta?: Record<string, SourceMeta>;
+  /** Travel / evacuation routes planned from the study centre (optional). */
+  routes?: RoutesState;
   matrix: ThreatRow[];
   gaps: string[];
   disclaimer: string;
+}
+
+export type TravelMode = 'car' | 'motorcycle' | 'bicycle' | 'foot';
+
+export interface RouteStep {
+  instruction: string;
+  distanceMi: number;
+  durationMin: number;
+}
+
+export interface RouteHazard {
+  type: string;
+  label: string;
+}
+
+export interface RouteWaypoint {
+  /** Distance from the origin along the route (miles). */
+  distMi: number;
+  bearingDeg: number;
+  heading: string;
+  lat: number;
+  lon: number;
+}
+
+export interface RouteAlternative {
+  id: string;
+  /** Display label assigned after ranking: A, B, C… */
+  label: string;
+  engine: 'valhalla' | 'osrm' | 'direct';
+  distanceMi: number;
+  durationMin: number;
+  /** [lon, lat] pairs */
+  geometry: [number, number][];
+  steps: RouteStep[];
+  /** Compass waypoints (direct cross-country routes). */
+  waypoints?: RouteWaypoint[];
+  /** Note for cross-country routes, e.g. a water detour. */
+  directNote?: string;
+  hasHighway?: boolean | null;
+  highwaySharePct?: number | null;
+  elevationGainFt?: number | null;
+  elevationLossFt?: number | null;
+  maxGradePct?: number | null;
+  terrainLabel?: string | null;
+  /** Sampled elevation profile (ft) along the route, for sparklines/briefs. */
+  elevationProfileFt?: number[] | null;
+  hazards: RouteHazard[];
+  hazardCount: number;
+  score: number;
+  scoreReasons: string[];
+}
+
+export interface RouteModeResult {
+  mode: TravelMode;
+  ok: boolean;
+  error?: string;
+  alternatives: RouteAlternative[];
+}
+
+export interface RouteDestination {
+  id: string;
+  label: string;
+  address: string;
+  lat: number;
+  lon: number;
+  results?: RouteModeResult[];
+  computedAt?: string;
+}
+
+export interface RoutesOptions {
+  modes: TravelMode[];
+  avoidHighways: boolean;
+  /** Maximum alternatives per mode (including the primary route). */
+  alternatives: number;
+  /** Also offer a straight-line cross-country (no roads) option for motorcycle, bicycle and foot. Default on. */
+  offRoad?: boolean;
+}
+
+export interface RoutesState {
+  options: RoutesOptions;
+  destinations: RouteDestination[];
+}
+
+/** Route line drawn on the study map preview. */
+export interface RouteOverlay {
+  id: string;
+  color: string;
+  label: string;
+  coords: [number, number][];
 }
 
 export interface SourceMeta {

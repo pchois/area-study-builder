@@ -16,7 +16,7 @@ Every study is also saved in the browser library under the **study name** you gi
 
 ## Quick start
 
-Requirements: **Node.js 16.14+** (tested on Node 16.14, npm 8) and a modern browser with internet access.
+Requirements: **Node.js 20.19+ or 22.12+** (built and tested on Node 26 LTS, npm 11) and a modern browser with internet access.
 
 ```bash
 cd area-study-builder
@@ -162,7 +162,7 @@ area-study-builder/
                                   # nri, epa, dams, solar, envhealth, assets, pressure, tactical
 ```
 
-**Stack:** Vite 4 + React 18 + TypeScript; MapLibre GL JS (preview map, OSM raster tiles); Turf.js (geometry math); JSZip (KMZ packaging); jsPDF + jspdf-autotable (PDF report export, lazy-loaded on demand). No backend, no secrets. Base map tiles are `tile.openstreetmap.org` — fine for personal/local use; for a public deployment swap in a tile provider or self-hosted tiles (OSM tile usage policy).
+**Stack:** Vite 8 + React 18 + TypeScript; MapLibre GL JS (preview map, OSM raster tiles); Turf.js (geometry math); JSZip (KMZ packaging); jsPDF + jspdf-autotable (PDF report export, lazy-loaded on demand). No backend, no secrets. Base map tiles are `tile.openstreetmap.org` — fine for personal/local use; for a public deployment swap in a tile provider or self-hosted tiles (OSM tile usage policy).
 
 ---
 
@@ -195,7 +195,7 @@ area-study-builder/
 - **Some sources fail only in one browser** — an extension or privacy setting may block third-party requests; try a normal window.
 - **Map preview is blank/slow** — OSM raster tiles are rate-limited; wait a moment or reduce visible layers. The KMZ is unaffected.
 - **“Failed to fetch” on HAM repeaters or dams in dev** — those two services need the Vite proxy (`/hearham`, `/usace/nid` in `vite.config.ts`). Run `npm run dev` (or `npm run preview`) from the project folder; a static `dist/` host has no proxy.
-- **`npm run dev` fails on old Node** — use Node 16.14 or newer (Vite 4 requirement).
+- **`npm run dev` fails on old Node** — use Node 20.19+ or 22.12+ (Vite 8 requirement; Node 26 LTS recommended).
 
 ---
 

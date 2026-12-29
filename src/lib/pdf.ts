@@ -803,6 +803,22 @@ export function buildStudyPdf(study: Study): jsPDF {
     2,
   );
 
+  if (f.analyst?.available) {
+    const an = f.analyst;
+    h2('Analyst recommendation');
+    kvGrid(
+      [
+        ['Recommendation', `${an.recommendation}${an.score !== null && an.score !== undefined ? ` — planning score ${an.score}/100` : ''}`],
+        ['Stockpile depth', an.stockpile?.grade || '—'],
+        ['Strongest reason', an.strongestReason],
+        ['Largest planning weakness', an.largestWeakness],
+        ['Regional standing (FEMA NRI)', an.percentile || '—'],
+      ],
+      1,
+    );
+    para(an.recommendationNote, { size: 8.2, color: MUTED });
+  }
+
   if (dims.length) {
     h2('Preparedness profile (six weighted dimensions)');
     ensure(18 + dims.length * 8.4);
@@ -1683,6 +1699,57 @@ export function buildStudyPdf(study: Study): jsPDF {
   }
 
   // ───────────────────────────── chapter 07 ─────────────────────────────
+  if (f.elections?.available || f.migration?.available || f.crime?.available || f.ruca?.available) {
+    h2('County context: elections, crime, migration and rural-urban class');
+    if (f.elections?.available) {
+      table(
+        ['Year', 'Total votes', 'GOP', 'DEM', 'Other', 'Margin'],
+        f.elections.years.map((y: any) => [
+          y.year,
+          fmtNum(y.totalVotes),
+          `${Number(y.gopPct).toFixed(1)}%`,
+          `${Number(y.demPct).toFixed(1)}%`,
+          `${Number(y.otherPct).toFixed(1)}%`,
+          `${y.marginGopPct >= 0 ? 'R' : 'D'} +${Math.abs(y.marginGopPct).toFixed(1)}`,
+        ]),
+        { fontSize: 7.6, columnStyles: { 0: { cellWidth: 16 }, 1: { cellWidth: 26 } } },
+      );
+    }
+    if (f.crime?.available) {
+      const cr = f.crime;
+      table(
+        ['Crime rate per 100,000 (' + cr.year + ')', 'County', 'US', 'County as % of US'],
+        [
+          ['Violent', cr.violentPer100k, cr.national?.violentPer100k ?? '—', cr.vsNationalViolent != null ? `${cr.vsNationalViolent}%` : '—'],
+          ['Property', cr.propertyPer100k, cr.national?.propertyPer100k ?? '—', cr.vsNationalProperty != null ? `${cr.vsNationalProperty}%` : '—'],
+        ],
+        { fontSize: 7.6, columnStyles: { 0: { cellWidth: 44 }, 1: { cellWidth: 20 }, 2: { cellWidth: 20 }, 3: { cellWidth: 26 } } },
+      );
+      kvGrid(
+        [
+          ['5-year totals (' + cr.window + ')', `${cr.violent5y.toLocaleString('en-US')} violent / ${cr.property5y.toLocaleString('en-US')} property`],
+          ['Reporting coverage', `${cr.coveragePct}% of residents · ${cr.agencies} reporting agency(ies)`],
+        ],
+        1,
+      );
+    }
+    const kvC: [string, string][] = [];
+    if (f.migration?.available) {
+      const mg = f.migration;
+      kvC.push([
+        `Net migration (IRS SOI ${mg.taxYear})`,
+        `${mg.netPeople >= 0 ? '+' : ''}${mg.netPeople.toLocaleString('en-US')} people (in ${mg.inflowPeople.toLocaleString('en-US')} / out ${mg.outflowPeople.toLocaleString('en-US')})`,
+      ]);
+      kvC.push(['Foreign in / out', `${mg.inflowForeignPeople.toLocaleString('en-US')} / ${mg.outflowForeignPeople.toLocaleString('en-US')}`]);
+    }
+    if (f.ruca?.available) kvC.push([`USDA RUCA (ZIP ${f.ruca.zip})`, `${f.ruca.label} — ${f.ruca.bucket}`]);
+    if (kvC.length) kvGrid(kvC, 1);
+    para(
+      'Elections: compiled county presidential returns 2020 & 2024 (tonmcg/US_County_Level_Election_Results_08-24) — indicative, descriptive only. Crime: FBI Crime Data Explorer reported offenses 2025 (Zenodo 23772522 compilation, CC-BY-4.0); reported offenses only, coverage varies. Migration: IRS SOI county-to-county 2022→2023, tax-filing households only. RUCA: USDA ERS 2020 ZIP-level commuting-area codes.',
+      { size: 6.8, color: MUTED },
+    );
+  }
+
   chapter('07', 'Tactical terrain', 'Elevation, relief, approach routes, water barriers and the defensibility of this ground.');
   const t = f.terrain;
   if (t) {
@@ -1785,6 +1852,53 @@ export function buildStudyPdf(study: Study): jsPDF {
   }
 
   // ───────────────────────────── appendix ─────────────────────────────
+  if (f.analyst?.available) {
+    const an = f.analyst;
+    chapter('08', 'Analyst assessment', 'The bottom line: recommendation, what drives it, the scenario fit and the first moves that change the outcome.');
+    tiles(
+      [
+        { label: 'Recommendation', value: an.recommendation },
+        { label: 'Planning score', value: an.score !== null && an.score !== undefined ? `${an.score}/100` : '—' },
+        { label: 'Stockpile depth', value: an.stockpile?.grade || '—' },
+        { label: 'NRI percentile', value: an.percentile ? an.percentile.split(' ')[0] : '—' },
+      ],
+      4,
+    );
+    para(an.recommendationNote, { size: 8.4, color: MUTED });
+    kvGrid(
+      [
+        ['Strongest reason', an.strongestReason],
+        ['Largest planning weakness', an.largestWeakness],
+      ],
+      1,
+    );
+    if (an.percentile) para(an.percentile, { size: 8, color: MUTED });
+
+    h2('First three actions');
+    bullets(an.firstActions.map((a: any, i: number) => `${i + 1}. ${a.action} Why: ${a.reason}`));
+
+    h2('Scenario fit');
+    table(
+      ['Scenario', 'Fit', 'Score'],
+      an.bestFor.map((b: any) => [b.name, b.fit, b.score !== null && b.score !== undefined ? `${b.score}/100` : '—']),
+      { fontSize: 7.6, columnStyles: { 0: { cellWidth: 86 }, 1: { cellWidth: 22 }, 2: { cellWidth: 20 } } },
+    );
+
+    h2('Scout archetype fit');
+    bullets(an.archetypes.map((x: any) => `${x.fit ? 'Fits' : 'Does not fit'} — ${x.name}: ${x.note}`));
+
+    h2('System character and cascading failure risk');
+    table(
+      ['System', 'Rating', 'Basis'],
+      an.characters.map((c: any) => [c.label, c.rating, c.note]),
+      { fontSize: 7.2, columnStyles: { 0: { cellWidth: 24 }, 1: { cellWidth: 20 } } },
+    );
+    para(an.cascade, { size: 8.2 });
+    h2('Supply chain and stockpile depth');
+    para(an.stockpile?.note || '—', { size: 8.2 });
+    para(an.method, { size: 6.8, color: MUTED });
+  }
+
   chapter('A', 'Reference appendix', 'Data sources, run log, map layers, data gaps, methodology and disclaimer.');
   h2('A1 · Data sources and run log');
   table(
@@ -1829,7 +1943,40 @@ export function buildStudyPdf(study: Study): jsPDF {
     size: 8.6,
   });
 
-  h2('A5 · Disclaimer');
+  if (f.utilities?.available) {
+    const u = f.utilities;
+    const tx = u.transmission;
+    const cl = tx?.classes || {};
+    h2('A5 · Grid & water utilities inventory');
+    kvGrid(
+      [
+        ['Transmission line segments', tx?.total != null ? `${tx.total}${tx.capped ? '+' : ''}` : '—'],
+        ['Highest voltage', tx?.highestKv ? `${tx.highestKv} kV${tx.highestOwner ? ` — ${tx.highestOwner}` : ''}` : '—'],
+        ['≥138 kV segments', tx ? String((cl.ehv || 0) + (cl.hvt || 0)) : '—'],
+        ['Wastewater facilities (EPA)', u.wastewater?.count != null ? String(u.wastewater.count) : '—'],
+        ['Water works / treatment (OSM)', f.osm?.counts?.water != null ? String(f.osm.counts.water) : '—'],
+        ['Wastewater plants (OSM)', f.osm?.counts?.wastewater != null ? String(f.osm.counts.wastewater) : '—'],
+        ['Electrical substations (OSM)', f.osm?.counts?.substation != null ? String(f.osm.counts.substation) : '—'],
+      ],
+      2,
+    );
+    if (tx) {
+      table(
+        ['Voltage class', 'Segments (HIFLD)'],
+        [
+          ['Extra-high voltage (≥345 kV)', cl.ehv ?? '—'],
+          ['High-voltage transmission (138–344 kV)', cl.hvt ?? '—'],
+          ['Sub-transmission (69–137 kV)', cl.sub ?? '—'],
+          ['Distribution (<69 kV)', cl.dist ?? '—'],
+          ['Voltage unknown', cl.unknown ?? '—'],
+        ],
+        { fontSize: 7.6, columnStyles: { 0: { cellWidth: 90 } } },
+      );
+    }
+    para(u.note, { size: 7.2, color: MUTED });
+  }
+
+  h2('A6 · Disclaimer');
   callout('IMPORTANT', study.disclaimer, ACCENT);
 
   // ───────────────────────────── contents page render ─────────────────────────────

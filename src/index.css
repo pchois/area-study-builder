@@ -1080,6 +1080,14 @@ tr.matrix-detail td {
   white-space: nowrap;
 }
 
+/* Wide-card tables whose last column is a long description: let it wrap instead of
+   forcing a horizontal scrollbar. */
+.mini-table.wrap-last th:last-child,
+.mini-table.wrap-last td:last-child {
+  white-space: normal;
+  min-width: 260px;
+}
+
 .recent-list {
   list-style: none;
   margin: 6px 0 0;

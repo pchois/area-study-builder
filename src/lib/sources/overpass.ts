@@ -86,6 +86,7 @@ function propertySubset(tags: Record<string, string>): Record<string, any> {
     beds: tags.beds || undefined,
     emergency: tags.emergency || undefined,
     opening_hours: tags.opening_hours || undefined,
+    voltage: tags.voltage || undefined,
   };
 }
 

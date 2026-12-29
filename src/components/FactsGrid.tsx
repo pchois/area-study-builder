@@ -223,6 +223,104 @@ export default function FactsGrid({ study }: { study: Study }) {
         );
       })()}
 
+
+      {/* Analyst assessment (derived) */}
+      {(() => {
+        const a = f.analyst;
+        if (!a) return null;
+        return (
+          <div className="card fact-card wide">
+            <h2>Analyst assessment (derived)</h2>
+            <div className="stats-row">
+              <Stat label="Recommendation" value={a.recommendation} />
+              <Stat label="Planning score" value={a.score != null ? `${a.score}/100` : '—'} />
+              <Stat label="Stockpile depth" value={a.stockpile?.grade || '—'} />
+            </div>
+            <div className="hint" style={{ marginBottom: 6 }}>{a.recommendationNote}</div>
+            {a.percentile && (
+              <div className="subblock">
+                <b>Regional standing</b>
+                <div className="hint">{a.percentile}</div>
+              </div>
+            )}
+            <div className="subblock">
+              <b>Strongest reason</b>
+              <div className="hint">{a.strongestReason}</div>
+              <b>Largest planning weakness</b>
+              <div className="hint">{a.largestWeakness}</div>
+            </div>
+            <div className="subblock">
+              <b>First three actions</b>
+              <ul className="recent-list">
+                {a.firstActions.map((x: any, i: number) => (
+                  <li key={i}>
+                    <b>{i + 1}.</b> {x.action} <span className="hint">({x.reason})</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="table-scroll">
+              <table className="mini-table">
+                <thead>
+                  <tr>
+                    <th>Scenario fit</th>
+                    <th>Fit</th>
+                    <th>Score</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {a.bestFor.map((b: any) => (
+                    <tr key={b.name}>
+                      <td>{b.name}</td>
+                      <td>{b.fit}</td>
+                      <td>{b.score ?? '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="subblock">
+              <b>Scout archetype fit</b>
+              <ul className="recent-list">
+                {a.archetypes.map((x: any) => (
+                  <li key={x.name}>
+                    <b>{x.fit ? 'Fits' : 'Does not fit'} — {x.name}:</b> {x.note}
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div className="subblock">
+              <b>System character</b>
+              <div className="table-scroll">
+                <table className="mini-table">
+                  <thead>
+                    <tr>
+                      <th>System</th>
+                      <th>Rating</th>
+                      <th>Basis</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {a.characters.map((cr: any) => (
+                      <tr key={cr.key}>
+                        <td>{cr.label}</td>
+                        <td>{cr.rating}</td>
+                        <td>{cr.note}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div className="subblock">
+              <b>Cascading failure risk</b>
+              <div className="hint">{a.cascade}</div>
+            </div>
+            <div className="hint">{a.method}</div>
+          </div>
+        );
+      })()}
+
       {/* Terrain */}
       <div className="card fact-card">
         <h2>Terrain &amp; location</h2>
@@ -514,6 +612,111 @@ export default function FactsGrid({ study }: { study: Study }) {
           <Unavailable what="Census population data" />
         )}
       </div>
+
+      {/* County context snapshots: elections, migration, rural-urban code */}
+      {(() => {
+        const el = f.elections;
+        const mg = f.migration;
+        const cr = f.crime;
+        const ru = f.ruca;
+        if (!el?.available && !mg?.available && !cr?.available && !ru?.available) return null;
+        return (
+          <div className="card fact-card wide">
+            <h2>County context (bundled snapshots)</h2>
+            {el?.available && (
+              <div className="subblock">
+                <b>County presidential vote</b>
+                <div className="table-scroll">
+                  <table className="mini-table">
+                    <thead>
+                      <tr>
+                        <th>Year</th>
+                        <th>Total votes</th>
+                        <th>GOP</th>
+                        <th>DEM</th>
+                        <th>Other</th>
+                        <th>Margin</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {el.years.map((y: any) => (
+                        <tr key={y.year}>
+                          <td>{y.year}</td>
+                          <td>{fmtNum(y.totalVotes)}</td>
+                          <td>{Number(y.gopPct).toFixed(1)}%</td>
+                          <td>{Number(y.demPct).toFixed(1)}%</td>
+                          <td>{Number(y.otherPct).toFixed(1)}%</td>
+                          <td>{y.marginGopPct >= 0 ? 'R' : 'D'} +{Math.abs(y.marginGopPct).toFixed(1)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="hint">Compiled county returns (tonmcg/US_County_Level_Election_Results_08-24 snapshot, {el.generated || 'date n/a'}). Descriptive only — indicative, not canvass-certified.</div>
+              </div>
+            )}
+            {cr?.available && (
+              <div className="subblock">
+                <b>Crime (FBI CDE {cr.year}, window {cr.window})</b>
+                <div className="table-scroll">
+                  <table className="mini-table">
+                    <thead>
+                      <tr>
+                        <th>Rate per 100,000</th>
+                        <th>County</th>
+                        <th>US</th>
+                        <th>County as % of US</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>Violent</td>
+                        <td>{cr.violentPer100k}</td>
+                        <td>{cr.national?.violentPer100k ?? '—'}</td>
+                        <td>{cr.vsNationalViolent != null ? `${cr.vsNationalViolent}%` : '—'}</td>
+                      </tr>
+                      <tr>
+                        <td>Property</td>
+                        <td>{cr.propertyPer100k}</td>
+                        <td>{cr.national?.propertyPer100k ?? '—'}</td>
+                        <td>{cr.vsNationalProperty != null ? `${cr.vsNationalProperty}%` : '—'}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div className="kv-list">
+                  <div><span>5-year totals ({cr.window})</span><b>{fmtNum(cr.violent5y)} violent / {fmtNum(cr.property5y)} property</b></div>
+                  <div><span>Reporting coverage</span><b>{cr.coveragePct}% of residents · {cr.agencies} reporting agency(ies)</b></div>
+                </div>
+                <div className="hint">Reported offenses from agencies that reported to the FBI (CC-BY-4.0 compilation, Zenodo 23772522). Rates are per 100,000 residents covered; coverage and reporting practices vary by agency — county-level proxy only.</div>
+              </div>
+            )}
+            {mg?.available && (
+              <div className="subblock">
+                <b>Net migration ({mg.taxYear}, IRS SOI)</b>
+                <div className="kv-list">
+                  <div><span>Inflow (people)</span><b>{fmtNum(mg.inflowPeople)}</b></div>
+                  <div><span>Outflow (people)</span><b>{fmtNum(mg.outflowPeople)}</b></div>
+                  <div><span>Net change</span><b>{mg.netPeople >= 0 ? '+' : ''}{fmtNum(mg.netPeople)}</b></div>
+                  <div><span>Net domestic</span><b>{mg.netDomesticPeople >= 0 ? '+' : ''}{fmtNum(mg.netDomesticPeople)}</b></div>
+                  <div><span>Foreign in / out</span><b>{fmtNum(mg.inflowForeignPeople)} / {fmtNum(mg.outflowForeignPeople)}</b></div>
+                </div>
+                <div className="hint">Tax-filing households only (IRS exemptions), tax year 2022→2023. Positive net = arrivals exceed departures.</div>
+              </div>
+            )}
+            {ru?.available && (
+              <div className="subblock">
+                <b>USDA rural-urban commuting class</b>
+                <div className="kv-list">
+                  <div><span>ZIP {ru.zip}</span><b>{ru.label}</b></div>
+                  <div><span>Bucket</span><b>{ru.bucket}</b></div>
+                </div>
+                <div className="hint">USDA ERS 2020 RUCA codes, ZIP level. 1–3 metro, 4–6 micropolitan, 7–9 small town, 10 rural.</div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       {/* Facilities */}
       <div className="card fact-card">
@@ -834,6 +1037,51 @@ export default function FactsGrid({ study }: { study: Study }) {
             ) : (
               <Unavailable what="Dam inventory data" />
             )}
+          </div>
+        );
+      })()}
+
+
+      {/* Grid & water utilities inventory */}
+      {(() => {
+        const u = f.utilities;
+        if (!u?.available) return null;
+        const tx = u.transmission;
+        const classes = tx?.classes || {};
+        return (
+          <div className="card fact-card wide">
+            <h2>Electric grid &amp; water utilities inventory</h2>
+            {tx ? (
+              <>
+                <div className="stats-row">
+                  <Stat label="Transmission segments" value={tx.total != null ? fmtNum(tx.total) : '—'} />
+                  <Stat label="Highest voltage" value={tx.highestKv ? `${tx.highestKv} kV` : '—'} />
+                  <Stat label="≥138 kV segments" value={fmtNum((classes.ehv || 0) + (classes.hvt || 0))} />
+                  <Stat label="Unknown voltage" value={fmtNum(tx.unknownVoltage || 0)} />
+                </div>
+                {tx.highestOwner && <div className="hint" style={{ marginBottom: 4 }}>Highest-voltage owner: {tx.highestOwner}</div>}
+                {tx.topOwners?.length > 0 && (
+                  <div className="hint" style={{ marginBottom: 6 }}>
+                    Most lines: {tx.topOwners.map((o: any) => `${o.name} (${o.count})`).join('; ')}
+                  </div>
+                )}
+              </>
+            ) : (
+              <Unavailable what="Transmission line inventory" />
+            )}
+            <div className="kv-list">
+              <div><span>Extra-high voltage (≥345 kV)</span><b>{classes.ehv ?? '—'}</b></div>
+              <div><span>High-voltage transmission (138–344 kV)</span><b>{classes.hvt ?? '—'}</b></div>
+              <div><span>Sub-transmission (69–137 kV)</span><b>{classes.sub ?? '—'}</b></div>
+              <div><span>Distribution (&lt;69 kV)</span><b>{classes.dist ?? '—'}</b></div>
+              {u.wastewater?.count != null && (
+                <div><span>EPA wastewater treatment facilities</span><b>{fmtNum(u.wastewater.count)}</b></div>
+              )}
+              <div><span>Water works / treatment (OSM)</span><b>{f.osm?.counts?.water ?? '—'}</b></div>
+              <div><span>Wastewater treatment plants (OSM)</span><b>{f.osm?.counts?.wastewater ?? '—'}</b></div>
+              <div><span>Electrical substations (OSM)</span><b>{f.osm?.counts?.substation ?? '—'}</b></div>
+            </div>
+            <div className="hint">{u.note}</div>
           </div>
         );
       })()}
@@ -1271,7 +1519,7 @@ export default function FactsGrid({ study }: { study: Study }) {
               if (!t) return null;
               const a = t.assessment;
               return (
-              <div className="card fact-card">
+              <div className="card fact-card wide">
               <h2>Tactical terrain assessment</h2>
               {t.available ? (
               <>
@@ -1285,7 +1533,7 @@ export default function FactsGrid({ study }: { study: Study }) {
                 <div className="subblock" style={{ marginTop: 8 }}>
                   <b>Sub-assessments</b>
                   <div className="table-scroll">
-                    <table className="mini-table">
+                    <table className="mini-table wrap-last">
                       <thead>
                         <tr>
                           <th>Dimension</th>

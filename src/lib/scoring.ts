@@ -769,27 +769,40 @@ export function buildMatrix(input: MatrixInput): ThreatRow[] {
   }
 
   // ───────────────────────── 19. Civil unrest / crime ─────────────────────────
-  rows.push(
-    row({
-      id: 'civil-unrest',
-      threat: 'Civil unrest / crime',
-      category: 'Security & human-caused',
-      likelihood: null,
-      impact: 4,
-      exposure: hasOsm(osmCounts)
-        ? `Area population approx. ${(facts.population?.totalPopOuterRing ?? 0).toLocaleString()} within ${outerMi} mi; density and transience affect unrest potential. Crime statistics were not retrieved.`
-        : 'Crime statistics were not retrieved.',
-      warningTime: 'Hours to days (demonstrations and planned events are often announced); crimes are mostly sudden.',
-      keyIndicators: 'Local protest or strike announcements, active-shooter/emergency alerts, curfews, elevated local crime reports, tense local politics or trials.',
-      mitigations:
-        'Learn the local crime pattern from the police department open-data portal; harden home entry and lighting; avoid crowds and flashpoints; keep situational awareness and an exit plan; maintain neighbors network and communications plan; document valuables (photos, serial numbers).',
-      evidence: 'No free, no-key crime or unrest feed is wired into this build.',
-      sources: 'Gap — FBI Crime Data Explorer (free key) or local open-data portal not wired',
-      confidence: 'None',
-      notes:
-        'Not scored. Next step: query the FBI Crime Data Explorer API (free api.data.gov key) or the local police department Socrata/ArcGIS open-data portal for the county.',
-    }),
-  );
+  {
+    const cr = facts.crime?.available ? facts.crime : null;
+    const ratio = cr?.vsNationalViolent != null ? cr.vsNationalViolent / 100 : null;
+    const crimeLk = ratio === null ? null : ratio < 0.6 ? 1 : ratio < 1.2 ? 2 : ratio < 2 ? 3 : 4;
+    rows.push(
+      row({
+        id: 'civil-unrest',
+        threat: 'Civil unrest / crime',
+        category: 'Security & human-caused',
+        likelihood: crimeLk,
+        impact: 4,
+        exposure: cr
+          ? `County reported-offense rate: ${cr.violentPer100k} violent and ${cr.propertyPer100k} property crimes per 100,000 residents (FBI CDE ${cr.year}; agencies covering ${cr.coveragePct}% of the county). Area population approx. ${(facts.population?.totalPopOuterRing ?? 0).toLocaleString()} within ${outerMi} mi.`
+          : hasOsm(osmCounts)
+            ? `Area population approx. ${(facts.population?.totalPopOuterRing ?? 0).toLocaleString()} within ${outerMi} mi; density and transience affect unrest potential. Crime statistics were not retrieved.`
+            : 'Crime statistics were not retrieved.',
+        warningTime: 'Hours to days (demonstrations and planned events are often announced); crimes are mostly sudden.',
+        keyIndicators:
+          'Local protest or strike announcements, active-shooter/emergency alerts, curfews, elevated local crime reports, tense local politics or trials.',
+        mitigations:
+          'Learn the local crime pattern from the police department open-data portal; harden home entry and lighting; avoid crowds and flashpoints; keep situational awareness and an exit plan; maintain neighbors network and communications plan; document valuables (photos, serial numbers).',
+        evidence: cr
+          ? `FBI Crime Data Explorer county offenses (${cr.year}, window ${cr.window}): ${cr.violentPer100k} violent and ${cr.propertyPer100k} property crimes per 100,000 — ${cr.vsNationalViolent}% of the US violent rate (${cr.national?.violentPer100k}) and ${cr.vsNationalProperty}% of the US property rate (${cr.national?.propertyPer100k}); ${cr.agencies} reporting agency(ies) covering ${cr.coveragePct}% of residents; 5-year totals ${cr.violent5y.toLocaleString('en-US')} violent / ${cr.property5y.toLocaleString('en-US')} property.`
+          : 'No free, no-key crime or unrest feed is wired into this build.',
+        sources: cr
+          ? 'FBI Crime Data Explorer county offenses (Zenodo 23772522 compilation, CC-BY-4.0; bundled snapshot)'
+          : 'Gap — FBI Crime Data Explorer (free key) or local open-data portal not wired',
+        confidence: cr ? (cr.coveragePct >= 80 ? 'Medium' : 'Low') : 'None',
+        notes: cr
+          ? `Likelihood set from the county violent-crime rate relative to the US rate (<60% → 1, <120% → 2, <200% → 3, else 4). Reported offenses are what police reported, not a census of crime; coverage and reporting practices vary by agency. Crime is a county-level proxy — neighbourhood patterns differ.`
+          : 'Not scored. Next step: query the FBI Crime Data Explorer API (free api.data.gov key) or the local police department Socrata/ArcGIS open-data portal for the county.',
+      }),
+    );
+  }
 
   // ───────────────────────── NRI confidence adjustments ─────────────────────────
   {

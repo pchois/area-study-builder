@@ -77,7 +77,7 @@ function EmptyState() {
             <HamRadioIcon />
             <b>Repeater lists (.csv)</b>
             <span>
-              Amateur (Hearham) and GMRS (myGMRS) repeaters within your ring — call sign or name, frequency, tone, use/status, distance and bearing — each
+              Amateur (Hearham) and GMRS (myGMRS) repeaters within your ring — call sign or name, frequency, tone, use/status, distance and bearing — plus the HIFLD transmission-grid and EPA wastewater inventory — each
               paginated in the app with its own CSV download.
             </span>
           </div>
@@ -103,7 +103,7 @@ function EmptyState() {
         <h2>How a run works</h2>
         <ol className="steps">
           <li><b>Resolve</b> the address or coordinates to a point with county/state context.</li>
-          <li><b>Gather</b> 17 free datasets in parallel inside your largest ring (1–30 mi).</li>
+          <li><b>Gather</b> 19 free datasets in parallel inside your largest ring (1–30 mi).</li>
           <li><b>Score</b> 19 threat rows from the retrieved facts, plus a derived preparedness score, threat verdict, population-pressure corridors, growing-season calendar and tactical terrain sub-assessments.</li>
           <li><b>Export</b> the KMZ for Google Earth, the threat-matrix CSV, the PDF report, the JSON, or either repeater list as CSV — or keep the study in the library.</li>
         </ol>
@@ -345,7 +345,7 @@ export default function App() {
           />
           <div className="hint tiny">
             Sources: OpenStreetMap · US Census / Census Reporter · FEMA NFHL, OpenFEMA &amp; NRI · USGS · NWS · Open-Meteo · NIFC WFIGS · NASA POWER · EPA
-            FRS (TRI/RMP) &amp; radon zones · USACE NID · CDC · Wikidata · Hearham · myGMRS · HIFLD. No API keys, no paid services.
+            FRS (TRI/RMP) &amp; radon zones · USACE NID · CDC · Wikidata · Hearham · myGMRS · HIFLD transmission grid · EPA ICIS-NPDES · USDA RUCA &amp; IRS SOI (bundled snapshots). No API keys, no paid services.
           </div>
         </aside>
 

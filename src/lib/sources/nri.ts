@@ -31,7 +31,7 @@ const HAZARD_COLS: [string, string][] = [
   ['WNTW_RISKR', 'Winter weather'],
 ];
 
-const OUT_FIELDS = ['STCOFIPS', 'RISK_RATNG', 'RISK_SCORE', ...HAZARD_COLS.map(([col]) => col)].join(',');
+const OUT_FIELDS = ['STCOFIPS', 'STATEABBRV', 'COUNTY', 'RISK_RATNG', 'RISK_SCORE', ...HAZARD_COLS.map(([col]) => col)].join(',');
 
 export async function runNri(ctx: StudyContext): Promise<SourceResult> {
   const { location, isUS } = ctx;
@@ -88,12 +88,56 @@ export async function runNri(ctx: StudyContext): Promise<SourceResult> {
       hazards[label] = attr[col] ?? null;
     }
 
+    // Percentile ranking among all US counties and within the state (two light
+    // returnCountOnly queries each; NRI's own SPCTL column mirrors the score, so
+    // the percentile is computed from RISK_SCORE counts instead).
+    let percentile: any = null;
+    if (typeof overall.score === 'number' && Number.isFinite(overall.score)) {
+      try {
+        const score = overall.score;
+        const stateAbbr = String(attr.STATEABBRV || '').toUpperCase();
+        const count = async (where: string) => {
+          const p = new URLSearchParams({ where, returnCountOnly: 'true', f: 'json' });
+          const d = await fetchJson<any>(`${NRI_URL}?${p}`, { timeoutMs: 30000 });
+          if (d?.error) throw new Error(d.error.message || 'NRI count error');
+          return typeof d?.count === 'number' ? d.count : null;
+        };
+        const [total, below, stateTotal, stateBelow] = await Promise.all([
+          count('1=1'),
+          count(`RISK_SCORE<${score}`),
+          stateAbbr ? count(`STATEABBRV='${stateAbbr}'`) : Promise.resolve(null),
+          stateAbbr ? count(`STATEABBRV='${stateAbbr}' AND RISK_SCORE<${score}`) : Promise.resolve(null),
+        ]);
+        if (total && below !== null) {
+          const pct = Math.round((below / total) * 100);
+          const statePct =
+            stateTotal && stateBelow !== null ? Math.round((stateBelow / stateTotal) * 100) : null;
+          // Rank 1 = highest risk.
+          const rank = total - below;
+          const stateRank = stateTotal && stateBelow !== null ? stateTotal - stateBelow : null;
+          percentile = {
+            nationalPct: pct,
+            nationalTotal: total,
+            nationalRankHigh: rank,
+            stateAbbr: stateAbbr || null,
+            statePct,
+            stateTotal,
+            stateRankHigh: stateRank,
+            note: 'Percentile = share of US counties with a lower NRI composite risk score (higher = riskier). Rank 1 = highest risk in the state/country.',
+          };
+        }
+      } catch {
+        percentile = null;
+      }
+    }
+
     const facts = {
       nri: {
         available: true,
         countyFips: fips5,
         overall,
         hazards,
+        percentile,
         source: 'FEMA National Risk Index (county feature service)',
       },
     };

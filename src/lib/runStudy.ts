@@ -20,13 +20,16 @@ import { runAssets } from './sources/assets';
 import { runPressure } from './sources/pressure';
 import { runTactical } from './sources/tactical';
 import { runGmrs } from './sources/gmrs';
+import { runUtilities } from './sources/utilities';
+import { deriveAnalyst } from './analyst';
+import { runCountyContext } from './sources/countyContext';
 import { assessTactical } from './tactical';
 import { deriveSustainment } from './sustainment';
 import { computeResilience } from './resilience';
 import { deriveVerdict } from './verdict';
 
 export const DISCLAIMER =
-  'Generated automatically from free public datasets (OpenStreetMap, US Census/Census Reporter, FEMA, USGS, NWS, Open-Meteo, NIFC, NASA POWER, EPA FRS (TRI/RMP), USACE NID, EPA radon zones, CDC, Wikidata, Hearham, myGMRS, HIFLD). Data may be incomplete, generalized, or out of date. This is a starting point for personal or community planning — not a substitute for a site-specific hazard assessment, professional engineering, or official emergency-management guidance. Verify critical items locally.';
+  'Generated automatically from free public datasets (OpenStreetMap, US Census/Census Reporter, FEMA, USGS, NWS, Open-Meteo, NIFC, NASA POWER, EPA FRS (TRI/RMP), USACE NID, EPA radon zones, CDC, Wikidata, Hearham, myGMRS, HIFLD, EPA ICIS-NPDES). Data may be incomplete, generalized, or out of date. This is a starting point for personal or community planning — not a substitute for a site-specific hazard assessment, professional engineering, or official emergency-management guidance. Verify critical items locally.';
 
 const SOURCE_DEFS: SourceDef[] = [
   { id: 'overpass', label: 'Facilities, utilities & emergency services (OpenStreetMap)', component: 'resources', run: runOverpass },
@@ -46,6 +49,8 @@ const SOURCE_DEFS: SourceDef[] = [
   { id: 'pressure', label: 'Population pressure model (Wikidata)', component: 'population', run: runPressure },
   { id: 'tactical', label: 'Tactical terrain: approach routes, bridges & rivers (OpenStreetMap)', component: 'terrain', run: runTactical },
   { id: 'gmrs', label: 'GMRS repeaters (myGMRS public directory)', component: 'infrastructure', run: runGmrs },
+  { id: 'utilities', label: 'Electric grid & water utilities (HIFLD transmission / EPA wastewater)', component: 'infrastructure', run: runUtilities },
+  { id: 'countyContext', label: 'County context: elections, migration, crime & rural-urban code (bundled snapshots)', component: 'governance', run: runCountyContext },
 ];
 
 export interface RunStudyOptions {
@@ -207,6 +212,8 @@ const DEFAULT_FACTS_KEYS: Record<string, string[]> = {
   pressure: ['pressure'],
   tactical: ['tactical'],
   gmrs: ['gmrs'],
+  utilities: ['utilities'],
+  countyContext: ['elections', 'migration', 'crime', 'ruca'],
 };
 
 function approxGap(location: StudyLocation): string | null {
@@ -225,6 +232,7 @@ function finalizeDerived(facts: Record<string, any>, layers: Layer[], location: 
   facts.sustainment = deriveSustainment(facts, layers);
   facts.resilience = computeResilience(facts);
   facts.verdict = deriveVerdict(facts);
+  facts.analyst = deriveAnalyst(facts);
   return buildMatrix({ location, ringsMi, facts });
 }
 

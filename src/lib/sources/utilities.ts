@@ -9,6 +9,9 @@ import { fetchJson } from '../util';
  *   VOLTAGE field is in kV; -999999 means "not available".
  * - Wastewater treatment facilities: EPA FRS / ICIS-NPDES wastewater Treatment
  *   Plants (EPA GeoPlatform feature service, keyless, CORS *).
+ * - Community drinking-water systems: EPA "Community Water Service Area
+ *   Boundaries" (polygons, with PWSID, name, reported population served and
+ *   service connections) intersecting the outer ring.
  * - Drinking water / treatment plant counts come from the OpenStreetMap
  *   facility scan (facts.osm) and are combined in the delivered inventory.
  */
@@ -16,6 +19,8 @@ const TX_URL =
   'https://services2.arcgis.com/FiaPA4ga0iQKduv3/arcgis/rest/services/US_Electric_Power_Transmission_Lines/FeatureServer/0/query';
 const WW_URL =
   'https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/FRS_Wastewater/FeatureServer/0/query';
+const CWS_URL =
+  'https://services.arcgis.com/cJ9YHowT8TU7DUyn/arcgis/rest/services/Water_System_Boundaries/FeatureServer/0/query';
 
 /** Voltage class buckets (kV), same breakpoints the reference reports use. */
 export const VOLTAGE_CLASSES: { id: string; label: string; min: number; max: number }[] = [
@@ -44,7 +49,7 @@ function pointGeom(lat: number, lon: number, outerMi: number): Record<string, st
 
 export async function runUtilities(ctx: StudyContext): Promise<SourceResult> {
   const { location, outerMi, isUS } = ctx;
-  const urls = [TX_URL.split('/query')[0], WW_URL.split('/query')[0]];
+  const urls = [TX_URL.split('/query')[0], WW_URL.split('/query')[0], CWS_URL.split('/query')[0]];
 
   if (!isUS) {
     return {
@@ -127,19 +132,55 @@ export async function runUtilities(ctx: StudyContext): Promise<SourceResult> {
     wwError = `Wastewater facility lookup failed (${err?.message || err}).`;
   }
 
+  // 3) Community drinking-water systems whose service-area polygons touch the ring.
+  let water: { systems: number | null; populationServed: number | null; connections: number | null; top: { name: string; population: number }[] } = {
+    systems: null,
+    populationServed: null,
+    connections: null,
+    top: [],
+  };
+  let waterError: string | null = null;
+  try {
+    const params = new URLSearchParams({
+      ...pointGeom(location.lat, location.lon, outerMi),
+      where: '1=1',
+      outFields: 'PWSID,PWS_Name,Population_Served_Count,Service_Connections_Count',
+      returnGeometry: 'false',
+      resultRecordCount: '2000',
+      f: 'json',
+    });
+    const data = await fetchJson<any>(`${CWS_URL}?${params}`, { timeoutMs: 45000 });
+    if (data?.error) throw new Error(data.error.message || 'EPA water-system service error');
+    const feats: any[] = data?.features || [];
+    const systems = feats.map((f) => ({
+      name: String(f.attributes?.PWS_Name || f.attributes?.PWSID || 'Water system'),
+      population: Number(f.attributes?.Population_Served_Count) || 0,
+      connections: Number(f.attributes?.Service_Connections_Count) || 0,
+    }));
+    water = {
+      systems: systems.length,
+      populationServed: systems.reduce((a, b) => a + b.population, 0),
+      connections: systems.reduce((a, b) => a + b.connections, 0),
+      top: [...systems].sort((a, b) => b.population - a.population).slice(0, 3).map((x) => ({ name: x.name, population: x.population })),
+    };
+  } catch (err: any) {
+    waterError = `Drinking-water systems lookup failed (${err?.message || err}).`;
+  }
+
   const facts = {
     utilities: {
       available: !!(tx || ww.count !== null),
       radiusMi: outerMi,
       transmission: tx,
       wastewater: ww,
-      source: 'HIFLD U.S. Electric Power Transmission Lines (archive) · EPA FRS/ICIS-NPDES wastewater facilities',
+      water,
+      source: 'HIFLD U.S. Electric Power Transmission Lines (archive) · EPA FRS/ICIS-NPDES wastewater facilities · EPA Community Water Service Area Boundaries',
       note:
-        'Transmission line voltages come from HIFLD (kV; "unknown" where the source leaves voltage blank). Drinking-water and treatment-plant counts come from OpenStreetMap. Counts are facilities intersecting the outer ring.',
+        'Transmission line voltages come from HIFLD (kV; "unknown" where the source leaves voltage blank). Drinking-water systems are EPA community water systems whose service-area polygon intersects the outer ring — population served and connections are reported system-wide totals, so a system that only clips the ring still counts in full. Water-works and wastewater-plant counts come from OpenStreetMap. Counts are facilities intersecting the outer ring.',
     },
   };
 
-  if (!tx && ww.count === null) {
+  if (!tx && ww.count === null && water.systems === null) {
     const msg = [txError, wwError].filter(Boolean).join(' ');
     return { status: 'error', message: msg || 'Utility inventory unavailable.', gaps: [msg], urls };
   }
@@ -155,17 +196,19 @@ export async function runUtilities(ctx: StudyContext): Promise<SourceResult> {
     );
   }
   if (ww.count !== null) parts.push(`${ww.count} EPA wastewater treatment facility(ies)`);
+  if (water.systems !== null) parts.push(`${water.systems} community water system(s) serving ≈${(water.populationServed || 0).toLocaleString('en-US')} people system-wide`);
 
   const gaps: string[] = [];
   if (txError) gaps.push(txError);
   if (wwError) gaps.push(wwError);
+  if (waterError) gaps.push(waterError);
 
   return {
-    status: tx && ww.count !== null ? 'ok' : 'partial',
+    status: tx && ww.count !== null && water.systems !== null ? 'ok' : 'partial',
     message: parts.join('; ') + '.',
     gaps,
     facts,
     urls,
-    count: (tx?.total || 0) + (ww.count || 0),
+    count: (tx?.total || 0) + (ww.count || 0) + (water.systems || 0),
   };
 }

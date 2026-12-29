@@ -23,6 +23,9 @@ import { runGmrs } from './sources/gmrs';
 import { runUtilities } from './sources/utilities';
 import { deriveAnalyst } from './analyst';
 import { runCountyContext } from './sources/countyContext';
+import { runCountyCompare } from './sources/countyCompare';
+import { deriveFallout } from './fallout';
+import { deriveLegal } from './legal';
 import { assessTactical } from './tactical';
 import { deriveSustainment } from './sustainment';
 import { computeResilience } from './resilience';
@@ -51,6 +54,7 @@ const SOURCE_DEFS: SourceDef[] = [
   { id: 'gmrs', label: 'GMRS repeaters (myGMRS public directory)', component: 'infrastructure', run: runGmrs },
   { id: 'utilities', label: 'Electric grid & water utilities (HIFLD transmission / EPA wastewater)', component: 'infrastructure', run: runUtilities },
   { id: 'countyContext', label: 'County context: elections, migration, crime & rural-urban code (bundled snapshots)', component: 'governance', run: runCountyContext },
+  { id: 'countyCompare', label: 'County comparison: county vs nearby counties, state & US (Census Reporter ACS)', component: 'population', run: runCountyCompare },
 ];
 
 export interface RunStudyOptions {
@@ -214,6 +218,7 @@ const DEFAULT_FACTS_KEYS: Record<string, string[]> = {
   gmrs: ['gmrs'],
   utilities: ['utilities'],
   countyContext: ['elections', 'migration', 'crime', 'ruca'],
+  countyCompare: ['countyCompare'],
 };
 
 function approxGap(location: StudyLocation): string | null {
@@ -233,6 +238,8 @@ function finalizeDerived(facts: Record<string, any>, layers: Layer[], location: 
   facts.resilience = computeResilience(facts);
   facts.verdict = deriveVerdict(facts);
   facts.analyst = deriveAnalyst(facts);
+  facts.fallout = deriveFallout(facts, location);
+  facts.legal = deriveLegal(location, facts);
   return buildMatrix({ location, ringsMi, facts });
 }
 

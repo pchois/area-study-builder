@@ -526,6 +526,10 @@ export default function FactsGrid({ study }: { study: Study }) {
                   <Stat label="Unemployment" value={pop.community.unemploymentPct !== null ? `${pop.community.unemploymentPct}%` : '—'} />
                   <Stat label="Median home value" value={pop.community.medianHomeValue ? `$${fmtNum(pop.community.medianHomeValue)}` : '—'} />
                   <Stat label="Median gross rent" value={pop.community.medianGrossRent ? `$${fmtNum(pop.community.medianGrossRent)}/mo` : '—'} />
+                  <Stat label="Foreign-born" value={pop.community.foreignBornPct != null ? `${pop.community.foreignBornPct}%` : '—'} />
+                  <Stat label="Poverty rate" value={pop.community.povertyPct != null ? `${pop.community.povertyPct}%` : '—'} />
+                  <Stat label="Vacancy rate" value={pop.community.vacancyPct != null ? `${pop.community.vacancyPct}%` : '—'} />
+                  <Stat label="Median property tax" value={pop.community.medianPropertyTax ? `$${fmtNum(pop.community.medianPropertyTax)}/yr` : '—'} />
                 </div>
                 {pop.community.householdMix && (
                   <div className="subblock" style={{ marginTop: 10 }}>
@@ -714,6 +718,192 @@ export default function FactsGrid({ study }: { study: Study }) {
                 <div className="hint">USDA ERS 2020 RUCA codes, ZIP level. 1–3 metro, 4–6 micropolitan, 7–9 small town, 10 rural.</div>
               </div>
             )}
+          </div>
+        );
+      })()}
+
+      {/* County comparison: county vs nearest counties, state, US */}
+      {(() => {
+        const cc = f.countyCompare;
+        if (!cc?.available) return null;
+        const cols = (r: any) => [
+          r.medianIncome != null ? `$${fmtNum(r.medianIncome)}` : '—',
+          r.medianHomeValue != null ? `$${fmtNum(r.medianHomeValue)}` : '—',
+          r.propertyTaxRatePct != null ? `${r.propertyTaxRatePct}%` : '—',
+          r.ownerPct != null ? `${r.ownerPct}%` : '—',
+          r.bachelorPlusPct != null ? `${r.bachelorPlusPct}%` : '—',
+          r.povertyPct != null ? `${r.povertyPct}%` : '—',
+          r.vacancyPct != null ? `${r.vacancyPct}%` : '—',
+        ];
+        const rows: any[] = [cc.county, ...(cc.neighbours || [])];
+        return (
+          <div className="card fact-card wide">
+            <h2>County comparison (Census ACS)</h2>
+            <div className="table-scroll">
+              <table className="mini-table">
+                <thead>
+                  <tr>
+                    <th>Area</th>
+                    <th>NRI risk</th>
+                    <th>Median income</th>
+                    <th>Home value</th>
+                    <th>Tax rate</th>
+                    <th>Owner-occ.</th>
+                    <th>Bachelor's+</th>
+                    <th>Poverty</th>
+                    <th>Vacancy</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r: any) => {
+                    const c = cols(r);
+                    return (
+                      <tr key={r.fips}>
+                        <td>
+                          <b>{r.name}</b>
+                          {r.thisCounty ? ' (this county)' : r.distanceMi ? ` · ${r.distanceMi} mi` : ''}
+                        </td>
+                        <td>{r.nriScore != null ? `${r.nriScore}${r.nriRating ? ` · ${r.nriRating}` : ''}` : '—'}</td>
+                        <td>{c[0]}</td>
+                        <td>{c[1]}</td>
+                        <td>{c[2]}</td>
+                        <td>{c[3]}</td>
+                        <td>{c[4]}</td>
+                        <td>{c[5]}</td>
+                        <td>{c[6]}</td>
+                      </tr>
+                    );
+                  })}
+                  {cc.state && (
+                    <tr>
+                      <td>
+                        <b>{cc.state.name}</b> (state)
+                      </td>
+                      <td>—</td>
+                      {cols(cc.state).map((v: string, i: number) => (
+                        <td key={i}>{v}</td>
+                      ))}
+                    </tr>
+                  )}
+                  {cc.national && (
+                    <tr>
+                      <td>
+                        <b>United States</b>
+                      </td>
+                      <td>—</td>
+                      {cols(cc.national).map((v: string, i: number) => (
+                        <td key={i}>{v}</td>
+                      ))}
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+            {cc.nriRank && (
+              <div className="hint" style={{ marginBottom: 4 }}>
+                <b>Regional resilience rank (FEMA NRI):</b> {cc.nriRank.rank} of {cc.nriRank.of} lowest risk — lowest {cc.nriRank.lowest.name} ({cc.nriRank.lowest.score}), highest {cc.nriRank.highest.name} ({cc.nriRank.highest.score}). {cc.nriRank.note}
+              </div>
+            )}
+            <div className="hint">{cc.note}</div>
+          </div>
+        );
+      })()}
+
+      {/* Legal & regulatory quick reference */}
+      {(() => {
+        const lg = f.legal;
+        if (!lg?.available) return null;
+        return (
+          <div className="card fact-card wide">
+            <h2>Legal &amp; regulatory quick reference ({lg.stateCode})</h2>
+            <div className="kv-list">
+              <div><span>State income tax on wages</span><b>{lg.incomeTaxNone ? 'None' : 'Levied'}</b></div>
+              <div><span>Permitless concealed carry (late 2026)</span><b>{lg.permitlessCarry ? 'Yes — eligible residents' : 'No — permit required'}</b></div>
+              <div><span>State estate / inheritance tax</span><b>{lg.estateOrInheritanceTax == null ? '—' : lg.estateOrInheritanceTax ? 'Applies' : 'None'}</b></div>
+              <div><span>Right-to-work state</span><b>{lg.rightToWork == null ? '—' : lg.rightToWork ? 'Yes' : 'No'}</b></div>
+              {lg.propertyTaxRatePct != null && (
+                <div><span>Effective property-tax rate (county)</span><b>{lg.propertyTaxRatePct}%</b></div>
+              )}
+            </div>
+            {lg.freedom && (
+              <div className="subblock">
+                <b>Freedom Index (derived): {lg.freedom.score}/100 — {lg.freedom.band}</b>
+                <div className="table-scroll">
+                  <table className="mini-table wrap-last">
+                    <thead>
+                      <tr>
+                        <th>Category</th>
+                        <th>Points</th>
+                        <th>Factors</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lg.freedom.categories.map((c: any) => (
+                        <tr key={c.id}>
+                          <td>{c.label}</td>
+                          <td>
+                            {c.points}/{c.max}
+                          </td>
+                          <td>{c.factors.map((f: any) => `${f.label} (${f.points}/${f.max})`).join('; ')}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <div className="hint"><b>Works in your favour:</b> {lg.freedom.worksFor.join(' · ') || '—'}</div>
+                <div className="hint"><b>Plan around:</b> {lg.freedom.planAround.join(' · ') || '—'}</div>
+                <div className="hint"><b>National baseline:</b> {lg.freedom.nationalBaseline}/100 — {lg.freedom.nationalBasis}</div>
+                <div className="hint">{lg.freedom.note}</div>
+              </div>
+            )}
+            {lg.compatibility?.length > 0 && (
+              <div className="subblock">
+                <b>Freedom compatibility — could this stop your plan?</b>
+                <div className="table-scroll">
+                  <table className="mini-table wrap-last">
+                    <thead>
+                      <tr>
+                        <th>Plan</th>
+                        <th>Verdict</th>
+                        <th>What usually decides it</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {lg.compatibility.map((c: any) => (
+                        <tr key={c.activity}>
+                          <td>{c.activity}</td>
+                          <td>{c.verdict}</td>
+                          <td>{c.note}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+            {lg.topics.map((tp: any) => (
+              <div className="subblock" key={tp.id}>
+                <b>{tp.title}</b>
+                {tp.stateFact && <div className="hint" style={{ marginBottom: 4 }}>{tp.stateFact}</div>}
+                <div className="hint"><b>Check:</b> {tp.checklist.join(' · ')}</div>
+                <div className="hint"><b>Common mistakes:</b> {tp.commonMistakes.join(' · ')}</div>
+                <div className="hint">
+                  <b>Verify with:</b> {tp.whereToVerify}
+                  {tp.links?.length > 0 && (
+                    <>
+                      {' '}
+                      {tp.links.map((l: any, i: number) => (
+                        <a key={i} href={l.url} target="_blank" rel="noreferrer">
+                          {i > 0 ? ' · ' : ''}
+                          {l.label}
+                        </a>
+                      ))}
+                    </>
+                  )}
+                </div>
+              </div>
+            ))}
+            <div className="hint">{lg.method}</div>
           </div>
         );
       })()}
@@ -1074,14 +1264,58 @@ export default function FactsGrid({ study }: { study: Study }) {
               <div><span>High-voltage transmission (138–344 kV)</span><b>{classes.hvt ?? '—'}</b></div>
               <div><span>Sub-transmission (69–137 kV)</span><b>{classes.sub ?? '—'}</b></div>
               <div><span>Distribution (&lt;69 kV)</span><b>{classes.dist ?? '—'}</b></div>
+              {f.osm?.substationKv && (
+                <>
+                  <div><span>Substations ≥138 kV (OSM voltage tags)</span><b>{(f.osm.substationKv.ehv || 0) + (f.osm.substationKv.hvt || 0)}{f.osm.substationKv.highestKv ? ` — highest ${f.osm.substationKv.highestKv} kV` : ''}</b></div>
+                  <div><span>Substations 69–137 kV / &lt;69 kV / untagged</span><b>{f.osm.substationKv.sub || 0} / {f.osm.substationKv.dist || 0} / {f.osm.substationKv.unknown || 0}</b></div>
+                </>
+              )}
               {u.wastewater?.count != null && (
                 <div><span>EPA wastewater treatment facilities</span><b>{fmtNum(u.wastewater.count)}</b></div>
+              )}
+              {u.water?.systems != null && (
+                <>
+                  <div><span>Community water systems (EPA, intersecting ring)</span><b>{fmtNum(u.water.systems)}</b></div>
+                  <div><span>Population served by those systems (system-wide)</span><b>{u.water.populationServed != null ? fmtNum(u.water.populationServed) : '—'}</b></div>
+                  <div><span>Service connections (system-wide)</span><b>{u.water.connections != null ? fmtNum(u.water.connections) : '—'}</b></div>
+                </>
               )}
               <div><span>Water works / treatment (OSM)</span><b>{f.osm?.counts?.water ?? '—'}</b></div>
               <div><span>Wastewater treatment plants (OSM)</span><b>{f.osm?.counts?.wastewater ?? '—'}</b></div>
               <div><span>Electrical substations (OSM)</span><b>{f.osm?.counts?.substation ?? '—'}</b></div>
             </div>
             <div className="hint">{u.note}</div>
+          </div>
+        );
+      })()}
+
+      {/* Nuclear fallout exposure (qualitative wind check) */}
+      {(() => {
+        const fo = f.fallout;
+        if (!fo) return null;
+        return (
+          <div className="card fact-card wide">
+            <h2>Nuclear fallout exposure (qualitative)</h2>
+            {fo.plant ? (
+              <>
+                <div className="stats-row">
+                  <Stat label="Nearest plant" value={fo.plant.name} />
+                  <Stat label="Distance" value={`${fo.plant.distanceMi} mi`} />
+                  <Stat label="Direction" value={fo.plant.bearingDeg != null ? `${fo.plant.direction} (${fo.plant.bearingDeg}°)` : '—'} />
+                  <Stat label="Prevailing wind from" value={fo.wind ? `${fo.wind.prevailingFromLabel} (${fo.wind.prevailingFromDeg}°)` : '—'} />
+                  <Stat label="Wind geometry" value={fo.risk || '—'} />
+                </div>
+                <div className="hint" style={{ marginBottom: 6 }}>{fo.relationText}</div>
+              </>
+            ) : (
+              <div className="hint" style={{ marginBottom: 6 }}>{fo.relationText}</div>
+            )}
+            <ul className="recent-list">
+              {fo.guidance.map((g: string, i: number) => (
+                <li key={i}>{g}</li>
+              ))}
+            </ul>
+            <div className="hint">{fo.method}</div>
           </div>
         );
       })()}

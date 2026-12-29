@@ -103,7 +103,7 @@ function EmptyState() {
         <h2>How a run works</h2>
         <ol className="steps">
           <li><b>Resolve</b> the address or coordinates to a point with county/state context.</li>
-          <li><b>Gather</b> 19 free datasets in parallel inside your largest ring (1–30 mi).</li>
+          <li><b>Gather</b> 21 free datasets in parallel inside your largest ring (1–30 mi).</li>
           <li><b>Score</b> 19 threat rows from the retrieved facts, plus a derived preparedness score, threat verdict, population-pressure corridors, growing-season calendar and tactical terrain sub-assessments.</li>
           <li><b>Export</b> the KMZ for Google Earth, the threat-matrix CSV, the PDF report, the JSON, or either repeater list as CSV — or keep the study in the library.</li>
         </ol>

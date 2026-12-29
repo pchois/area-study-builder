@@ -15,7 +15,7 @@ const TIGER_URL =
   'https://tigerweb.geo.census.gov/arcgis/rest/services/TIGERweb/Tracts_Blocks/MapServer/0/query';
 const CR_URL = 'https://api.censusreporter.org/1.0/data/show/latest';
 const ACS_TABLES =
-  'B01003,B19013,B01002,B25003,B08301,B01001,B11001,B11003,B15003,B23025,B28002,B25077,B25064';
+  'B01003,B19013,B01002,B25003,B08301,B01001,B11001,B11003,B15003,B23025,B28002,B25077,B25064,B05002,B25103,B25002,B17001';
 
 /** Age brackets built from B01001 (male 003–025, female 027–049). */
 const AGE_BUCKETS: { label: string; vars: number[] }[] = [
@@ -90,6 +90,12 @@ interface TractInfo {
   singleParents: number;
   internetSub: number;
   broadband: number;
+  foreignBorn: number;
+  housingUnits: number;
+  vacant: number;
+  povertyPop: number;
+  povertyUniverse: number;
+  propertyTax: number | null;
 }
 
 function ageVar(i: number): string {
@@ -234,6 +240,12 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
       singleParents: estN('B11003', 'B11003010') + estN('B11003', 'B11003016'),
       internetSub: estN('B28002', 'B28002002'),
       broadband: estN('B28002', 'B28002004'),
+      foreignBorn: Math.max(0, estN('B05002', 'B05002001') - estN('B05002', 'B05002002')),
+      housingUnits: estN('B25002', 'B25002001'),
+      vacant: estN('B25002', 'B25002003'),
+      povertyPop: estN('B17001', 'B17001002'),
+      povertyUniverse: estN('B17001', 'B17001001'),
+      propertyTax: est('B25103', 'B25103001'),
     });
   }
 
@@ -284,6 +296,13 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
     let singleParents = 0;
     let internetSub = 0;
     let broadband = 0;
+    let foreignBorn = 0;
+    let housingUnits = 0;
+    let vacant = 0;
+    let povertyPop = 0;
+    let povertyUniverse = 0;
+    let propertyTaxW = 0;
+    let propertyTaxHh = 0;
     for (const t of tracts) {
       if (!turf.booleanPointInPolygon(turf.point(t.centroid), circle)) continue;
       tractCount++;
@@ -327,6 +346,15 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
       singleParents += t.singleParents;
       internetSub += t.internetSub;
       broadband += t.broadband;
+      foreignBorn += t.foreignBorn;
+      housingUnits += t.housingUnits;
+      vacant += t.vacant;
+      povertyPop += t.povertyPop;
+      povertyUniverse += t.povertyUniverse;
+      if (t.propertyTax !== null && t.households > 0) {
+        propertyTaxW += t.propertyTax * t.households;
+        propertyTaxHh += t.households;
+      }
     }
     const ringArea = sqMiles(turf.area(circle));
     const pct = (n: number, d: number): number | null => (d > 0 ? round((n / d) * 100, 1) : null);
@@ -369,6 +397,10 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
       unemploymentPct: employed + unemployed > 0 ? round((unemployed / (employed + unemployed)) * 100, 1) : null,
       medianHomeValue: homeValueHh > 0 ? Math.round(homeValueW / homeValueHh) : null,
       medianGrossRent: grossRentHh > 0 ? Math.round(grossRentW / grossRentHh) : null,
+      foreignBornPct: pct(foreignBorn, pop),
+      vacancyPct: pct(vacant, housingUnits),
+      povertyPct: pct(povertyPop, povertyUniverse),
+      medianPropertyTax: propertyTaxHh > 0 ? Math.round(propertyTaxW / propertyTaxHh) : null,
     };
   });
 
@@ -396,6 +428,10 @@ export async function runPopulation(ctx: StudyContext): Promise<SourceResult> {
         unemploymentPct: outerRing.unemploymentPct,
         medianHomeValue: outerRing.medianHomeValue,
         medianGrossRent: outerRing.medianGrossRent,
+        foreignBornPct: outerRing.foreignBornPct,
+        vacancyPct: outerRing.vacancyPct,
+        povertyPct: outerRing.povertyPct,
+        medianPropertyTax: outerRing.medianPropertyTax,
       }
     : null;
 

@@ -1524,6 +1524,25 @@ export function buildStudyPdf(study: Study): jsPDF {
   else para('No scenario inputs were available for this run.');
 
   // ───────────────────────────── chapter 05 ─────────────────────────────
+  if (f.fallout) {
+    const fo = f.fallout;
+    h2('Nuclear fallout exposure (qualitative)');
+    if (fo.plant) {
+      kvGrid(
+        [
+          ['Nearest plant', `${fo.plant.name} — ${fo.plant.distanceMi} mi to the ${fo.plant.direction}${Number.isFinite(fo.plant.bearingDeg) ? ` (${fo.plant.bearingDeg}°)` : ''}`],
+          ['Prevailing wind', fo.wind ? `from ${fo.wind.prevailingFromLabel} (${fo.wind.prevailingFromDeg}°)${fo.wind.winterFromLabel || fo.wind.summerFromLabel ? ` · winter ${fo.wind.winterFromLabel ?? '—'} / summer ${fo.wind.summerFromLabel ?? '—'}` : ''}` : '—'],
+          ['Wind geometry', fo.risk || '—'],
+          ['Distance band', fo.zone || '—'],
+        ],
+        1,
+      );
+    }
+    para(fo.relationText, { size: 8.2 });
+    bullets(fo.guidance);
+    para(fo.method, { size: 6.8, color: MUTED });
+  }
+
   chapter('05', 'Climate and food production', 'The growing window, sun, water and weather that decide whether this ground can help sustain you.');
   const c = f.climate;
   if (c) {
@@ -1652,11 +1671,15 @@ export function buildStudyPdf(study: Study): jsPDF {
           { label: 'Unemployment', value: pct(comm.unemploymentPct) },
           { label: 'Median home value', value: comm.medianHomeValue ? `$${fmtNum(comm.medianHomeValue)}` : '—' },
           { label: 'Median gross rent', value: comm.medianGrossRent ? `$${fmtNum(comm.medianGrossRent)}/mo` : '—' },
+          { label: 'Foreign-born', value: pct(comm.foreignBornPct) },
+          { label: 'Poverty rate', value: pct(comm.povertyPct) },
+          { label: 'Vacancy rate', value: pct(comm.vacancyPct) },
+          { label: 'Median property tax', value: comm.medianPropertyTax ? `$${fmtNum(comm.medianPropertyTax)}/yr` : '—' },
         ],
         4,
       );
       note(
-        `ACS 5-year estimates aggregated over whole census tracts whose centroid falls in the ${comm.radiusMi ?? study.outerMi}-mile ring (tables B01001, B11001, B11003, B15003, B23025, B28002, B25077, B25064). Approximate.`,
+        `ACS 5-year estimates aggregated over whole census tracts whose centroid falls in the ${comm.radiusMi ?? study.outerMi}-mile ring (tables B01001, B11001, B11003, B15003, B23025, B28002, B25077, B25064, B05002, B17001, B25002, B25103). Approximate.`,
       );
       if (comm.householdMix) {
         para('Household mix (% of households)', { size: 8.6, bold: true, gap: 1.4 });
@@ -1748,6 +1771,38 @@ export function buildStudyPdf(study: Study): jsPDF {
       'Elections: compiled county presidential returns 2020 & 2024 (tonmcg/US_County_Level_Election_Results_08-24) — indicative, descriptive only. Crime: FBI Crime Data Explorer reported offenses 2025 (Zenodo 23772522 compilation, CC-BY-4.0); reported offenses only, coverage varies. Migration: IRS SOI county-to-county 2022→2023, tax-filing households only. RUCA: USDA ERS 2020 ZIP-level commuting-area codes.',
       { size: 6.8, color: MUTED },
     );
+  }
+
+  if (f.countyCompare?.available) {
+    const cc = f.countyCompare;
+    const colsOf = (r: any) => [
+      r.medianIncome != null ? `$${fmtNum(r.medianIncome)}` : '—',
+      r.medianHomeValue != null ? `$${fmtNum(r.medianHomeValue)}` : '—',
+      r.propertyTaxRatePct != null ? `${r.propertyTaxRatePct}%` : '—',
+      r.ownerPct != null ? `${r.ownerPct}%` : '—',
+      r.bachelorPlusPct != null ? `${r.bachelorPlusPct}%` : '—',
+      r.povertyPct != null ? `${r.povertyPct}%` : '—',
+      r.vacancyPct != null ? `${r.vacancyPct}%` : '—',
+    ];
+    const nriOf = (r: any) => (r?.nriScore != null ? `${r.nriScore}${r.nriRating ? ` ${r.nriRating}` : ''}` : '—');
+    const body: any[][] = [
+      [`${cc.county.name} (this county)`, nriOf(cc.county), ...colsOf(cc.county)],
+      ...(cc.neighbours || []).map((n: any) => [`${n.name} (${n.distanceMi} mi)`, nriOf(n), ...colsOf(n)]),
+    ];
+    if (cc.state) body.push([`${cc.state.name} (state)`, '—', ...colsOf(cc.state)]);
+    if (cc.national) body.push(['United States', '—', ...colsOf(cc.national)]);
+    h2('County comparison (Census ACS)');
+    table(['Area', 'NRI risk', 'Median income', 'Home value', 'Tax rate', 'Owner-occ.', "Bachelor's+", 'Poverty', 'Vacancy'], body, {
+      fontSize: 6.6,
+      columnStyles: { 0: { cellWidth: 40 }, 1: { cellWidth: 24 } },
+    });
+    if (cc.nriRank) {
+      para(
+        `Regional resilience rank (FEMA NRI): ${cc.nriRank.rank} of ${cc.nriRank.of} lowest risk — lowest ${cc.nriRank.lowest.name} (${cc.nriRank.lowest.score}), highest ${cc.nriRank.highest.name} (${cc.nriRank.highest.score}).`,
+        { size: 7.6 },
+      );
+    }
+    para(cc.note, { size: 6.8, color: MUTED });
   }
 
   chapter('07', 'Tactical terrain', 'Elevation, relief, approach routes, water barriers and the defensibility of this ground.');
@@ -1956,10 +2011,26 @@ export function buildStudyPdf(study: Study): jsPDF {
         ['Wastewater facilities (EPA)', u.wastewater?.count != null ? String(u.wastewater.count) : '—'],
         ['Water works / treatment (OSM)', f.osm?.counts?.water != null ? String(f.osm.counts.water) : '—'],
         ['Wastewater plants (OSM)', f.osm?.counts?.wastewater != null ? String(f.osm.counts.wastewater) : '—'],
+        ['Community water systems (EPA)', u.water?.systems != null ? String(u.water.systems) : '—'],
+        ['Population served by those systems (system-wide)', u.water?.populationServed != null ? u.water.populationServed.toLocaleString('en-US') : '—'],
+        ['Service connections (system-wide)', u.water?.connections != null ? u.water.connections.toLocaleString('en-US') : '—'],
         ['Electrical substations (OSM)', f.osm?.counts?.substation != null ? String(f.osm.counts.substation) : '—'],
+        [
+          'Substations ≥138 kV (OSM voltage tags)',
+          f.osm?.substationKv
+            ? `${(f.osm.substationKv.ehv || 0) + (f.osm.substationKv.hvt || 0)}${f.osm.substationKv.highestKv ? ` — highest ${f.osm.substationKv.highestKv} kV` : ''}`
+            : '—',
+        ],
+        [
+          'Substations 69–137 / <69 / untagged',
+          f.osm?.substationKv ? `${f.osm.substationKv.sub || 0} / ${f.osm.substationKv.dist || 0} / ${f.osm.substationKv.unknown || 0}` : '—',
+        ],
       ],
       2,
     );
+    if (u.water?.top?.length) {
+      para(`Largest systems intersecting the ring: ${u.water.top.map((x: any) => `${x.name} (${x.population.toLocaleString('en-US')})`).join('; ')}.`, { size: 7.4, color: MUTED });
+    }
     if (tx) {
       table(
         ['Voltage class', 'Segments (HIFLD)'],
@@ -1976,7 +2047,50 @@ export function buildStudyPdf(study: Study): jsPDF {
     para(u.note, { size: 7.2, color: MUTED });
   }
 
-  h2('A6 · Disclaimer');
+  if (f.legal?.available) {
+    const lg = f.legal;
+    h2(`A6 · Legal & regulatory quick reference (${lg.stateCode})`);
+    kvGrid(
+      [
+        ['State income tax on wages', lg.incomeTaxNone ? 'None' : 'Levied'],
+        ['State estate / inheritance tax', lg.estateOrInheritanceTax == null ? '—' : lg.estateOrInheritanceTax ? 'Applies' : 'None'],
+        ['Permitless concealed carry (late 2026)', lg.permitlessCarry ? 'Yes — eligible residents' : 'No — permit required'],
+        ['Right-to-work state', lg.rightToWork == null ? '—' : lg.rightToWork ? 'Yes' : 'No'],
+        ['Effective property-tax rate (county)', lg.propertyTaxRatePct != null ? `${lg.propertyTaxRatePct}%` : '—'],
+      ],
+      1,
+    );
+    if (lg.freedom) {
+      h2(`Freedom Index (derived): ${lg.freedom.score}/100 — ${lg.freedom.band}`);
+      table(
+        ['Category', 'Points', 'Factors'],
+        lg.freedom.categories.map((c: any) => [c.label, `${c.points}/${c.max}`, c.factors.map((f: any) => `${f.label} (${f.points}/${f.max})`).join('; ')]),
+        { fontSize: 7.2, columnStyles: { 0: { cellWidth: 36 }, 1: { cellWidth: 18 } } },
+      );
+      para(`Works in your favour: ${lg.freedom.worksFor.join(' · ') || '—'}`, { size: 8 });
+      para(`Plan around: ${lg.freedom.planAround.join(' · ') || '—'}`, { size: 8 });
+      para(`National baseline: ${lg.freedom.nationalBaseline}/100 — ${lg.freedom.nationalBasis}`, { size: 7.6, color: MUTED });
+      para(lg.freedom.note, { size: 7, color: MUTED });
+    }
+    if (lg.compatibility?.length) {
+      h2('Freedom compatibility — could this stop your plan?');
+      table(
+        ['Plan', 'Verdict', 'What usually decides it'],
+        lg.compatibility.map((c: any) => [c.activity, c.verdict, c.note]),
+        { fontSize: 7.2, columnStyles: { 0: { cellWidth: 40 }, 1: { cellWidth: 26 } } },
+      );
+    }
+    for (const tp of lg.topics) {
+      ensure(24);
+      para(tp.title, { size: 9, bold: true, gap: 1 });
+      if (tp.stateFact) para(tp.stateFact, { size: 8.2, color: MUTED, gap: 1 });
+      bullets([...tp.checklist.map((x: string) => `Check: ${x}`), ...tp.commonMistakes.map((x: string) => `Avoid: ${x}`)], { size: 7.8 });
+      para(`Verify with: ${tp.whereToVerify}${tp.links?.length ? ` — ${tp.links.map((l: any) => l.label + ': ' + l.url).join(' · ')}` : ''}`, { size: 7.2, color: MUTED });
+    }
+    para(lg.method, { size: 6.8, color: MUTED });
+  }
+
+  h2('A7 · Disclaimer');
   callout('IMPORTANT', study.disclaimer, ACCENT);
 
   // ───────────────────────────── contents page render ─────────────────────────────

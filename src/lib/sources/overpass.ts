@@ -260,6 +260,43 @@ export async function runOverpass(ctx: StudyContext): Promise<SourceResult> {
     nearestSmall: pickAirport(smallStrips[0]),
   };
 
+  // Substation voltage-class breakdown from OSM `voltage` tags (kV). Tags may list
+  // several voltages ("138000;230000"); the highest is used for the class bucket.
+  const subKv = { ehv: 0, hvt: 0, sub: 0, dist: 0, unknown: 0, tagged: 0, highestKv: null as number | null, highestName: null as string | null };
+  for (const it of grouped.get('substation') || []) {
+    const raw = it.tags.voltage || '';
+    const vals = raw
+      .split(/[;,]/)
+      .map((v) => parseFloat(v))
+      .filter((v) => Number.isFinite(v) && v > 0);
+    if (!vals.length) {
+      subKv.unknown += 1;
+      continue;
+    }
+    const maxV = Math.max(...vals);
+    const kv = maxV >= 1000 ? maxV / 1000 : maxV;
+    subKv.tagged += 1;
+    if (subKv.highestKv === null || kv > subKv.highestKv) {
+      subKv.highestKv = kv;
+      subKv.highestName = it.tags.name ? String(it.tags.name) : null;
+    }
+    if (kv >= 345) subKv.ehv += 1;
+    else if (kv >= 138) subKv.hvt += 1;
+    else if (kv >= 69) subKv.sub += 1;
+    else subKv.dist += 1;
+  }
+
+  // Nearest nuclear plant with coordinates (used by the fallout exposure check).
+  const nucItems = [...(grouped.get('nuclear') || [])].sort((a, b) => a.dist - b.dist);
+  const nuclearNearest = nucItems.length
+    ? {
+        name: nucItems[0].tags.name || nucItems[0].tags.operator || 'Nuclear power plant',
+        lat: round(nucItems[0].lat, 5),
+        lon: round(nucItems[0].lon, 5),
+        distanceMi: round(nucItems[0].dist, 1),
+      }
+    : null;
+
   // Helpful derived counts used by the threat matrix.
   const facts = {
     osm: {
@@ -270,6 +307,8 @@ export async function runOverpass(ctx: StudyContext): Promise<SourceResult> {
       bandCounts,
       total: elements.length,
       nuclearRadiusMi: Math.round(nuclearMi),
+      substationKv: subKv,
+      nuclearNearest,
     },
   };
   const warnings: string[] = [];

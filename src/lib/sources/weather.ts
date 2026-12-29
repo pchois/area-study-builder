@@ -137,7 +137,7 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
       longitude: String(location.lon),
       start_date: `${startYear}-01-01`,
       end_date: `${endYear}-12-31`,
-      daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum,wind_gusts_10m_max,snowfall_sum',
+      daily: 'temperature_2m_max,temperature_2m_min,precipitation_sum,wind_gusts_10m_max,snowfall_sum,wind_direction_10m_dominant',
       timezone: 'auto',
       temperature_unit: 'fahrenheit',
       precipitation_unit: 'inch',
@@ -151,6 +151,7 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
     const precip: (number | null)[] = daily.precipitation_sum || [];
     const gust: (number | null)[] = daily.wind_gusts_10m_max || [];
     const snow: (number | null)[] = daily.snowfall_sum || [];
+    const windDir: (number | null)[] = daily.wind_direction_10m_dominant || [];
     const years = Math.max(1, endYear - startYear + 1);
 
     const avgHigh = mean(tmax);
@@ -165,6 +166,49 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
     const hardFreezeDays = tmin.filter((x) => typeof x === 'number' && x <= 10).length / years;
     const heavyPrecipDays = precipVals.filter((x) => x >= 1).length / years;
     const lowPrecipDays = precipVals.filter((x) => x >= 0.01).length / years;
+
+    // Prevailing wind (direction the wind blows FROM, degrees clockwise from north):
+    // circular mean over all days, plus winter (Dec–Feb) and summer (Jun–Aug).
+    const DIRS8 = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+    const dirLabel = (deg: number) => DIRS8[Math.round(deg / 45) % 8];
+    const circMean = (degs: number[]): number | null => {
+      if (!degs.length) return null;
+      let sx = 0;
+      let sy = 0;
+      for (const deg of degs) {
+        const r = (deg * Math.PI) / 180;
+        sx += Math.sin(r);
+        sy += Math.cos(r);
+      }
+      const a = (Math.atan2(sx, sy) * 180) / Math.PI;
+      return Math.round((a + 360) % 360);
+    };
+    const allWind: number[] = [];
+    const winterWind: number[] = [];
+    const summerWind: number[] = [];
+    for (let i = 0; i < dates.length; i++) {
+      const v = windDir[i];
+      if (typeof v !== 'number' || !Number.isFinite(v)) continue;
+      const m = Number(String(dates[i]).slice(5, 7));
+      allWind.push(v);
+      if (m === 12 || m === 1 || m === 2) winterWind.push(v);
+      if (m >= 6 && m <= 8) summerWind.push(v);
+    }
+    const prevDeg = circMean(allWind);
+    const winterDeg = circMean(winterWind);
+    const summerDeg = circMean(summerWind);
+    const wind = prevDeg === null
+      ? null
+      : {
+          prevailingFromDeg: prevDeg,
+          prevailingFromLabel: dirLabel(prevDeg),
+          winterFromDeg: winterDeg,
+          winterFromLabel: winterDeg !== null ? dirLabel(winterDeg) : null,
+          summerFromDeg: summerDeg,
+          summerFromLabel: summerDeg !== null ? dirLabel(summerDeg) : null,
+          daysUsed: allWind.length,
+          note: 'Direction the wind blows FROM (0° = north, 90° = east), circular mean of daily dominant wind direction over the archive period.',
+        };
 
     // Monthly normals (average daily high/low by calendar month across the period).
     const monthHighs: number[][] = Array.from({ length: 12 }, () => []);
@@ -247,6 +291,7 @@ export async function runWeather(ctx: StudyContext): Promise<SourceResult> {
         recordLowF,
         monthlyNormals,
         frost,
+        wind,
         source: 'Open-Meteo ERA5 archive (daily reanalysis)',
       };
     }
